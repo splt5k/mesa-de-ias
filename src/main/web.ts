@@ -111,9 +111,14 @@ export class WebManager implements WebBridge {
     if (!w.getURL()) throw new Error('A aba ativa está vazia: abra uma página primeiro.');
     const r = (await Promise.race([w.executeJavaScript(EXTRACT_PAGE_SCRIPT), new Promise((_, rej) => setTimeout(() => rej(new Error('A página não respondeu em 8s.')), 8000))])) as { title: string; url: string; text: string; selection: string };
     let shot = '';
-    try {
-      shot = (await w.capturePage()).toPNG().toString('base64');
-    } catch { /* view oculta: sem screenshot */ }
+    // screenshot é opcional: só com a view visível; nunca pode travar o envio da página
+    const tmo = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+    if (this.win()?.contentView.children.includes(t.view)) {
+      try {
+        const img = await tmo(w.capturePage(), 3000);
+        if (!img.isEmpty()) shot = img.toPNG().toString('base64');
+      } catch { /* sem screenshot */ }
+    }
     return { ...r, screenshotBase64: shot };
   }
 
