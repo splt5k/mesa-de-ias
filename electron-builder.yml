@@ -1,0 +1,22 @@
+appId: br.mesa.ias
+productName: Mesa de IAs
+artifactName: MesaDeIAs-portable-${version}.${ext}
+directories:
+  output: release
+  buildResources: assets
+files:
+  - out/**/*
+  - package.json
+  - assets/icon.ico
+  - assets/icon.png
+asar: true
+npmRebuild: false
+win:
+  icon: assets/icon.ico
+  target:
+    - target: portable
+      arch: [x64]
+  signAndEditExecutable: true
+  verifyUpdateCodeSignature: false
+portable:
+  artifactName: MesaDeIAs-portable-${version}.${ext}

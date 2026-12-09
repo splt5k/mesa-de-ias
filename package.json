@@ -1,0 +1,49 @@
+{
+  "name": "mesa-de-ias",
+  "version": "0.1.0",
+  "description": "Mesa de IAs — sala de deliberação técnica entre múltiplas IAs",
+  "main": "out/main/index.js",
+  "author": "Mesa de IAs",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "vitest run",
+    "icons": "node scripts/build-icons.mjs",
+    "prepare:clis": "node scripts/prepare-portable-clis.mjs",
+    "build:portable": "npm run icons && npm run build && electron-builder --win portable --config electron-builder.yml"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "@types/diff": "^7.0.2",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/ssh2": "^1.15.6",
+    "@vitejs/plugin-react": "^6.3.1",
+    "autoprefixer": "^10.7.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "png-to-ico": "^3.0.2",
+    "postcss": "^8.5.34",
+    "tailwindcss": "^3.4.19",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "diff": "^9.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "ssh2": "^1.17.0"
+  },
+  "allowScripts": {
+    "cpu-features": false,
+    "ssh2@1.17.0": true,
+    "electron-winstaller@5.4.0": true
+  }
+}

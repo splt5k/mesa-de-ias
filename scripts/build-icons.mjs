@@ -1,0 +1,10 @@
+import { Resvg } from '@resvg/resvg-js';
+import pngToIco from 'png-to-ico';
+import { readFileSync, writeFileSync } from 'node:fs';
+const svg = readFileSync('assets/icon.svg');
+const render = (size) => new Resvg(svg, { fitTo: { mode: 'width', value: size } }).render().asPng();
+for (const s of [256, 512]) writeFileSync(`assets/icon-${s}.png`, render(s));
+writeFileSync('assets/icon.png', render(256));
+const sizes = [16, 32, 48, 64, 128, 256];
+writeFileSync('assets/icon.ico', await pngToIco(sizes.map(render)));
+console.log('ícones gerados');
