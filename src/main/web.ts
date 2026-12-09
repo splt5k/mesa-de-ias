@@ -108,7 +108,8 @@ export class WebManager implements WebBridge {
     const t = this.cur();
     if (!t) return null;
     const w = t.view.webContents;
-    const r = (await w.executeJavaScript(EXTRACT_PAGE_SCRIPT)) as { title: string; url: string; text: string; selection: string };
+    if (!w.getURL()) throw new Error('A aba ativa está vazia: abra uma página primeiro.');
+    const r = (await Promise.race([w.executeJavaScript(EXTRACT_PAGE_SCRIPT), new Promise((_, rej) => setTimeout(() => rej(new Error('A página não respondeu em 8s.')), 8000))])) as { title: string; url: string; text: string; selection: string };
     let shot = '';
     try {
       shot = (await w.capturePage()).toPNG().toString('base64');
