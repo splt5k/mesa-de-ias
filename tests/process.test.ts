@@ -1,0 +1,131 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { runProcess, liveChildCount } from '../src/core/providers/runner';
+import { resolveCli, targetFromCmdShim } from '../src/core/providers/resolve';
+import { claudeAdapter, codexAdapter, geminiAdapter } from '../src/core/providers/adapters';
+import { ProviderService } from '../src/core/providers/service';
+
+const dirs: string[] = [];
+const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'mesa-p-')); dirs.push(d); return d; };
+afterEach(() => { while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true }); });
+const alive = (pid: number) => { const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/NH'], { encoding: 'utf8' }); return r.stdout.includes(String(pid)); };
+
+describe('execução de processos', () => {
+  it('prompt por stdin, captura stdout/stderr em tempo real', async () => {
+    const chunks: string[] = [];
+    const r = await runProcess({ command: process.execPath, args: ['-e', "process.stdin.on('data',d=>{process.stderr.write('E');process.stdout.write(String(d).toUpperCase())})"], stdin: 'olá', onData: (s, t) => chunks.push(s + ':' + t) });
+    expect(r.stdout).toBe('OLÁ');
+    expect(r.exitCode).toBe(0);
+    expect(chunks.some((c) => c.startsWith('stdout:'))).toBe(true);
+    expect(chunks.some((c) => c.startsWith('stderr:'))).toBe(true);
+  });
+  it('timeout e cancelamento encerram a ÁRVORE de processos (sem órfãos)', async () => {
+    const d = tmp();
+    const grand = "setInterval(()=>{},1000)";
+    writeFileSync(join(d, 'parent.js'), `const {spawn}=require('child_process');const c=spawn(process.execPath,['-e',${JSON.stringify(grand)}],{stdio:'ignore'});console.log('GRAND='+c.pid);setInterval(()=>{},1000)`);
+    let out = '';
+    const ac = new AbortController();
+    const p = runProcess({ command: process.execPath, args: [join(d, 'parent.js')], signal: ac.signal, onData: (_s, t) => { out += t; } });
+    await new Promise((r) => setTimeout(r, 800));
+    const gpid = Number(out.match(/GRAND=(\d+)/)![1]);
+    expect(alive(gpid)).toBe(true);
+    ac.abort();
+    const r = await p;
+    expect(r.cancelled).toBe(true);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(alive(gpid)).toBe(false);
+    expect(liveChildCount()).toBe(0);
+    const t = await runProcess({ command: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'], timeoutMs: 300 });
+    expect(t.timedOut).toBe(true);
+    expect(liveChildCount()).toBe(0);
+  });
+  it('erro de spawn não derruba', async () => {
+    const r = await runProcess({ command: 'nao-existe-xyz', args: [] });
+    expect(r.spawnError || r.exitCode !== 0).toBeTruthy();
+  });
+});
+
+describe('resolução de CLIs e adaptadores', () => {
+  it('prefere runtime/clis; roda scripts JS via runtime Node/Electron; fallback PATH respeita a permissão', () => {
+    const cli = tmp();
+    mkdirSync(join(cli, 'gemini', 'bundle'), { recursive: true });
+    writeFileSync(join(cli, 'gemini', 'bundle', 'gemini.js'), 'console.log(1)');
+    const r = resolveCli(geminiAdapter, { cliDir: cli, allowPath: false, nodeExec: 'ELECTRON', nodeIsElectron: true });
+    expect(r!.source).toBe('runtime');
+    expect(r!.command).toBe('ELECTRON');
+    expect(r!.env.ELECTRON_RUN_AS_NODE).toBe('1');
+    expect(resolveCli(claudeAdapter, { cliDir: cli, allowPath: false, nodeExec: 'n', nodeIsElectron: false })).toBeNull();
+    mkdirSync(join(cli, 'codex'), { recursive: true });
+    writeFileSync(join(cli, 'codex', 'codex.exe'), '');
+    expect(resolveCli(codexAdapter, { cliDir: cli, allowPath: false, nodeExec: 'n', nodeIsElectron: false })!.displayPath).toContain('codex.exe');
+    const fake = tmp();
+    writeFileSync(join(fake, 'claude.exe'), '');
+    expect(resolveCli(claudeAdapter, { cliDir: cli, allowPath: true, nodeExec: 'n', nodeIsElectron: false, whereFn: () => [join(fake, 'claude.exe')] })!.source).toBe('path');
+  });
+  it('resolve shim .cmd do npm para o executável real', () => {
+    const d = tmp();
+    mkdirSync(join(d, 'node_modules', 'p', 'bin'), { recursive: true });
+    writeFileSync(join(d, 'node_modules', 'p', 'bin', 'c.exe'), '');
+    writeFileSync(join(d, 'c.cmd'), '@ECHO off\r\n"%dp0%\\node_modules\\p\\bin\\c.exe"   %*\r\n');
+    expect(targetFromCmdShim(join(d, 'c.cmd'))).toBe(join(d, 'node_modules', 'p', 'bin', 'c.exe'));
+  });
+  it('flags de segurança: Claude sem ferramentas, Codex read-only, sessão isolada por variável', () => {
+    const ctx = { sessionDir: 'S:\\sess\\claude', sandboxDir: tmp(), cli: null };
+    const c = claudeAdapter.buildInvocation(ctx, { prompt: 'p', model: 'sonnet', effort: 'high', images: [], schema: { a: 1 }, timeoutMs: 1 });
+    expect(c.args).toEqual(expect.arrayContaining(['-p', '--tools', '', '--no-session-persistence', '--disable-slash-commands', '--strict-mcp-config', '--model', 'sonnet', '--effort', 'high', '--json-schema']));
+    expect(c.args[c.args.indexOf('--tools') + 1]).toBe('');
+    expect(c.env.CLAUDE_CONFIG_DIR).toBe('S:\\sess\\claude');
+    expect(c.stdin).toBe('p');
+    const x = codexAdapter.buildInvocation({ ...ctx, sessionDir: 'S:\\sess\\codex' }, { prompt: 'p', model: '', effort: 'low', images: [{ path: 'i.png', mime: 'image/png' }], schema: { a: 1 }, timeoutMs: 1 });
+    expect(x.args).toEqual(expect.arrayContaining(['exec', '--ephemeral', '--ignore-user-config', '--ignore-rules', '-s', 'read-only', '--output-schema', '-i', 'i.png']));
+    expect(x.args).not.toContain('-m');
+    expect(x.args.at(-1)).toBe('-');
+    expect(x.env.CODEX_HOME).toBe('S:\\sess\\codex');
+    expect(geminiAdapter.buildInvocation({ ...ctx, sessionDir: 'S:\\g' }, { prompt: 'p', model: '', effort: '', images: [], timeoutMs: 1 }).env.GEMINI_CLI_HOME).toBe('S:\\g');
+    expect(claudeAdapter.buildInvocation({ ...ctx, sessionDir: '' }, { prompt: 'p', model: '', effort: '', images: [], timeoutMs: 1 }).env).toEqual({});
+  });
+  it('parsers de saída das CLIs', () => {
+    const ctx = { sessionDir: '', sandboxDir: tmp(), cli: null };
+    const cl = claudeAdapter.buildInvocation(ctx, { prompt: '', model: '', effort: '', images: [], timeoutMs: 1 });
+    expect(cl.parse(JSON.stringify({ type: 'result', result: 'texto', structured_output: { a: 1 } }), '').text).toBe('{"a":1}');
+    expect(cl.parse(JSON.stringify({ type: 'result', is_error: true, result: 'falhou' }), '').error).toBe('falhou');
+    const cx = codexAdapter.buildInvocation(ctx, { prompt: '', model: '', effort: '', images: [], timeoutMs: 1 });
+    const jl = [{ type: 'thread.started' }, { type: 'item.completed', item: { type: 'agent_message', text: 'resp' } }].map((o) => JSON.stringify(o)).join('\n');
+    expect(cx.parse(jl, '').text).toBe('resp');
+    expect(cx.parse(JSON.stringify({ type: 'turn.failed', error: { message: 'modelo não suportado' } }), '').error).toBe('modelo não suportado');
+    const ge = geminiAdapter.buildInvocation(ctx, { prompt: '', model: '', effort: '', images: [], timeoutMs: 1 });
+    expect(ge.parse(JSON.stringify({ response: 'oi' }), '').text).toBe('oi');
+  });
+  it('ProviderService com CLI falsa: estado, invocação, erro de processo, timeout e CLI ausente', async () => {
+    const root = tmp();
+    const cliDir = join(root, 'clis');
+    mkdirSync(join(cliDir, 'gemini', 'bundle'), { recursive: true });
+    // "gemini" falso em Node: --version, e responde JSON com a resposta ecoando o stdin
+    writeFileSync(join(cliDir, 'gemini', 'bundle', 'gemini.js'), `
+      const a = process.argv.slice(2);
+      if (a.includes('--version')) { console.log('9.9.9'); process.exit(0); }
+      let s=''; process.stdin.on('data',d=>s+=d); process.stdin.on('end',()=>{
+        if (s.includes('FALHAR')) { console.error('429 rate limit'); process.exit(1); }
+        if (s.includes('DORMIR')) { setInterval(()=>{},1000); return; }
+        console.log(JSON.stringify({response:'eco:'+s}));
+      });`);
+    const svc = new ProviderService({ cliDir, sessionRuntimeDir: join(root, 'sess'), sandboxRoot: join(root, 'sb'), nodeExec: process.execPath, nodeIsElectron: false, getPrefs: () => ({ model: '', effort: '', sessionMode: 'isolada', allowPathFallback: false, models: [] }) });
+    const info = await svc.info('gemini');
+    expect(info.version).toBe('9.9.9');
+    expect(info.state).toBe('desconectado');
+    expect(info.cliSource).toBe('runtime');
+    expect((await svc.info('claude')).state).toBe('nao_instalada');
+    const r = await svc.invoke('gemini', { prompt: 'olá', model: '', effort: '', images: [], timeoutMs: 20000 });
+    expect(r).toMatchObject({ ok: true, text: 'eco:olá' });
+    const bad = await svc.invoke('gemini', { prompt: 'FALHAR', model: '', effort: '', images: [], timeoutMs: 20000 });
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toMatch(/rate limit/);
+    const to = await svc.invoke('gemini', { prompt: 'DORMIR', model: '', effort: '', images: [], timeoutMs: 500 });
+    expect(to.timedOut).toBe(true);
+    expect(liveChildCount()).toBe(0);
+    expect((await svc.invoke('claude', { prompt: 'x', model: '', effort: '', images: [], timeoutMs: 1000 })).error).toMatch(/não instalada/);
+  });
+});

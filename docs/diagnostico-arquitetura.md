@@ -33,8 +33,10 @@ Gerado na Etapa 0 (2026-12-09) com testes reais neste PC (Windows 11, Node 26.13
 - Autenticação: `codex login status`; login `codex login`. Isolamento: `CODEX_HOME` respeitado (vazio → "Not logged in"). Credencial em `auth.json` (arquivo) → **portátil**. O Codex recusa criar helpers sob `%TEMP%`; o app usa diretórios dentro do pendrive.
 - **Limitação real:** não existe flag para desligar a ferramenta de shell. `-s read-only` impede escrita e rede, mas o modelo ainda pode *ler* arquivos/rodar comandos de leitura. Mitigação: cwd vazio dedicado dentro do pendrive; o prompt proíbe uso de ferramentas; nenhuma escrita possível. Documentado no README.
 
-### Gemini CLI (não instalado)
-- Adaptador implementado (`gemini -p " " --output-format json -m X`, prompt por stdin, `--approval-mode default` sem TTY nega ferramentas que exigem aprovação; `GEMINI_CLI_HOME` para isolar). Capacidades de imagem e esforço = **não suportadas** neste modo (não validado, não simulado). Detecção mostra "Não instalada". Para instalar no pendrive: `npm run prepare:clis` baixa `@google/gemini-cli` para `runtime/clis/gemini/` (executado com `ELECTRON_RUN_AS_NODE=1`).
+### Gemini CLI (não instalada no PC; baixada para teste)
+- `npm run prepare:clis` baixou `@google/gemini-cli@0.73.0` do registro npm (pacote traz `bundle/gemini.js` autocontido) e a execução por Node/`ELECTRON_RUN_AS_NODE=1` foi validada (`--version` → 0.73.0).
+- Flags confirmadas com `--help`: `-p/--prompt` (headless; texto de stdin é anexado), `-m`, `-o json`, `--approval-mode default|auto_edit|yolo|plan` (`plan` = somente leitura, usado pelo app). `GEMINI_CLI_HOME` é respeitado (a CLI procura `<home>/.gemini/settings.json`); o `settings.json` com `tools.core: []` é aceito sem erro.
+- **Não validado:** login OAuth e resposta real (sem conta autenticada neste PC — a CLI respondeu "Please set an Auth method", como esperado). Imagens e esforço = não suportados/simulados. A tela de Conexões marca o Gemini como "não validado".
 
 ## Portabilidade de sessão
 | Provedor | Onde fica a credencial | Viaja pronta no pendrive? |

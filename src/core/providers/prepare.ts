@@ -59,7 +59,8 @@ export async function prepareCli(id: CliId, destDir: string, opts: { fromPath?: 
       writeFileSync(tgz, Buffer.from(await res.arrayBuffer()));
       const x = join(tmp, 'x');
       mkdirSync(x);
-      const t = spawnSync('tar', ['-xzf', tgz, '-C', x], { encoding: 'utf8', windowsHide: true });
+      const sysTar = join(process.env.SystemRoot ?? 'C:\Windows', 'System32', 'tar.exe');
+      const t = spawnSync(existsSync(sysTar) ? sysTar : 'tar', ['-xzf', tgz, '-C', x], { encoding: 'utf8', windowsHide: true });
       if (t.status !== 0) throw new Error(`tar falhou: ${t.stderr}`);
       rmSync(target, { recursive: true, force: true });
       mkdirSync(target, { recursive: true });

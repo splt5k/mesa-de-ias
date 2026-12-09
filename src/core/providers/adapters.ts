@@ -191,7 +191,7 @@ export const geminiAdapter: ProviderAdapter = {
   runtimeSubdir: 'gemini',
   defaultModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
   sessionPortability:
-    'Esperado: credencial OAuth em arquivo dentro de GEMINI_CLI_HOME/.gemini (portátil). NÃO VALIDADO: a CLI do Gemini não está instalada neste PC.',
+    'Esperado: credencial OAuth em arquivo dentro de GEMINI_CLI_HOME/.gemini (portátil). NÃO VALIDADO em login real (sem conta autenticada neste PC).',
   capabilities: {
     images: false,
     effort: false,
@@ -199,10 +199,10 @@ export const geminiAdapter: ProviderAdapter = {
     efforts: [],
     validated: false,
     notes: [
-      'Adaptador implementado a partir da documentação pública; não validado em execução real.',
+      'CLI 0.73.0 baixada e flags confirmadas (-p, --output-format json, --approval-mode plan, GEMINI_CLI_HOME). Autenticação e resposta real NÃO foram testadas (sem login neste PC).',
       'Imagens e esforço de raciocínio: não suportados neste modo (não simulados).',
       'Sem schema nativo: o JSON é exigido no prompt e validado pelo app (1 correção automática).',
-      'Sem TTY, ferramentas que exigem aprovação são negadas; o prompt também proíbe ferramentas.'
+      'Modo read-only (--approval-mode plan) + ferramentas nativas desabilitadas na configuração isolada; o prompt também proíbe ferramentas.'
     ]
   },
   sessionEnv: (dir): Record<string, string> => (dir ? { GEMINI_CLI_HOME: dir } : {}),
@@ -225,7 +225,7 @@ export const geminiAdapter: ProviderAdapter = {
     return { state: 'desconectado', version, account: '', detail: 'Sem credencial OAuth' };
   },
   buildInvocation(ctx, req) {
-    const args = ['-p', ' ', '--output-format', 'json', '--approval-mode', 'default'];
+    const args = ['-p', ' ', '--output-format', 'json', '--approval-mode', 'plan'];
     if (req.model) args.push('-m', req.model);
     const parse = (stdout: string) => {
       const j = lastJsonObject(stdout);

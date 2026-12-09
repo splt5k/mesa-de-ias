@@ -44,8 +44,13 @@ export function Sidebar(p: Props) {
   const [creating, setCreating] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { if (p.focusSearchSignal > 0) searchRef.current?.focus(); }, [p.focusSearchSignal]);
-  useEffect(() => { if (p.newMeetingSignal > 0) setCreating(true); }, [p.newMeetingSignal]);
+  const seen = useRef({ focus: p.focusSearchSignal, create: p.newMeetingSignal });
+  useEffect(() => {
+    if (p.focusSearchSignal !== seen.current.focus) { seen.current.focus = p.focusSearchSignal; searchRef.current?.focus(); }
+  }, [p.focusSearchSignal]);
+  useEffect(() => {
+    if (p.newMeetingSignal !== seen.current.create) { seen.current.create = p.newMeetingSignal; setCreating(true); }
+  }, [p.newMeetingSignal]);
   useEffect(() => {
     if (!menuId) return;
     const close = (): void => setMenuId(null);

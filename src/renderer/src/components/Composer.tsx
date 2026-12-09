@@ -111,8 +111,7 @@ export function Composer({ meeting, run: runState, sendOnEnter, online }: Props)
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
-    if (sendOnEnter ? !e.ctrlKey : e.ctrlKey) {
-      if (sendOnEnter && e.ctrlKey) return;
+    if (sendOnEnter || e.ctrlKey) {
       e.preventDefault();
       void submit();
     }
