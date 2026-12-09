@@ -18,7 +18,7 @@ const where = (n) => {
 let code = 0;
 for (const id of want) {
   try {
-    console.log(await prepareCli(id, dir, { fromPath: where(id)[0], log: (m) => console.log('  ' + m) }));
+    console.log(await prepareCli(id, dir, { fromPath: where(id === 'gemini' ? 'agy' : id)[0], log: (m) => console.log('  ' + m) }));
   } catch (e) {
     code = 1;
     console.error(`FALHA ${id}: ${e.message}`);

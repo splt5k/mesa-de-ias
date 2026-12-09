@@ -10,7 +10,7 @@ export function defaultSettings(ownerName = ''): AppSettings {
     autoLockMinutes: 15,
     defaultLimits: { ...DEFAULT_LIMITS },
     sendOnEnter: true,
-    providers: { claude: prefs(['sonnet', 'opus', 'haiku']), codex: prefs([]), gemini: prefs(['gemini-2.5-pro', 'gemini-2.5-flash']) },
+    providers: { claude: prefs(['sonnet', 'opus', 'haiku']), codex: prefs([]), gemini: prefs(['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen']) },
     panels: { left: true, right: true, bottom: false },
     window: { width: 1360, height: 860 }
   };

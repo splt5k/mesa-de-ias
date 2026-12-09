@@ -8,5 +8,5 @@ const exe = readdirSync('release').find((f) => /^MesaDeIAs-portable-.*\.exe$/.te
 if (!exe) throw new Error('exe não encontrado');
 copyFileSync(join('release', exe), join(out, exe));
 copyFileSync('README.md', join(out, 'README.md'));
-writeFileSync(join(out, 'runtime', 'clis', 'LEIA-ME.txt'), 'CLIs portáteis (claude/claude.exe, codex/codex.exe, gemini/bundle/gemini.js).\r\nPreencha pelo app (Conexões > Baixar/atualizar CLI) ou copiando as pastas aqui.\r\n');
+writeFileSync(join(out, 'runtime', 'clis', 'LEIA-ME.txt'), 'CLIs portáteis (claude/claude.exe, codex/codex.exe, gemini/agy.exe (Antigravity CLI)).\r\nPreencha pelo app (Conexões > Baixar/atualizar CLI) ou copiando as pastas aqui.\r\n');
 console.log('pacote montado em', out);

@@ -20,6 +20,18 @@ export interface ProviderServiceDeps {
 
 const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
 
+/** Remove a pasta de trabalho temporária; processos filhos (ex.: daemon do agy) podem segurá-la por instantes, então tenta de novo e nunca lança. */
+function cleanSandbox(dir: string): void {
+  for (let i = 0; i < 6; i++) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      return;
+    } catch {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    }
+  }
+}
+
 export class ProviderService {
   constructor(private d: ProviderServiceDeps) {}
 
@@ -70,7 +82,7 @@ export class ProviderService {
       const st = await a.status(ctx);
       return { ...base, state: st.state, cliPath: ctx.cli.displayPath, cliSource: ctx.cli.source === 'runtime' ? 'runtime' : 'path', version: st.version, account: st.account, detail: st.detail };
     } finally {
-      rmSync(sb, { recursive: true, force: true });
+      cleanSandbox(sb);
     }
   }
 
@@ -103,7 +115,7 @@ export class ProviderService {
       }
       return { ok: true, text: parsed.text, exitCode: r.exitCode, stderr: r.stderr };
     } finally {
-      rmSync(sb, { recursive: true, force: true });
+      cleanSandbox(sb);
     }
   }
 
@@ -146,7 +158,7 @@ export class ProviderService {
       const r = await runProcess({ command: ctx.cli.command, args: [...ctx.cli.prefixArgs, ...args], env: ctx.cli.env, cwd: sb, timeoutMs: 20000 });
       return { ok: r.exitCode === 0, error: r.exitCode === 0 ? undefined : r.stderr.trim() };
     } finally {
-      rmSync(sb, { recursive: true, force: true });
+      cleanSandbox(sb);
     }
   }
 }

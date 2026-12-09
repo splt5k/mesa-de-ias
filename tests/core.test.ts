@@ -83,6 +83,21 @@ describe('autenticação local e cofre', () => {
     auth.unlock('segredo123');
     expect(readFileSync(join(p.sessionRuntimeDir, 'claude', '.credentials.json'), 'utf8')).toContain('TOKEN-SECRETO-XYZ');
   });
+  it('cofre não guarda caches/conversas do agy, mas mantém o restante da sessão', () => {
+    const { p, auth } = mk();
+    auth.setup('Maria', 'segredo123');
+    const cli = join(p.sessionRuntimeDir, 'gemini', '.gemini', 'antigravity-cli');
+    mkdirSync(join(cli, 'conversations'), { recursive: true });
+    mkdirSync(join(cli, 'bin'), { recursive: true });
+    writeFileSync(join(cli, 'conversations', 'c1.pb'), 'x');
+    writeFileSync(join(cli, 'bin', 'agy-update.exe'), 'y');
+    writeFileSync(join(cli, 'token.json'), '{"t":1}');
+    auth.lock();
+    auth.unlock('segredo123');
+    expect(existsSync(join(cli, 'token.json'))).toBe(true);
+    expect(existsSync(join(cli, 'conversations'))).toBe(false);
+    expect(existsSync(join(cli, 'bin'))).toBe(false);
+  });
   it('vault adulterado é rejeitado (GCM) e resíduo de fechamento abrupto é limpo', () => {
     const { p, auth } = mk();
     auth.setup('M', 'segredo123');

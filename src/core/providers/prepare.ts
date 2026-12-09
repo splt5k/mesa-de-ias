@@ -1,5 +1,5 @@
 // Autocontido (sem imports relativos) para ser executável também por scripts/prepare-portable-clis.mjs.
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, join } from 'node:path';
 
@@ -9,7 +9,7 @@ interface PackageRef { pkg: string; pick: 'latest' | 'win32-x64-suffix' }
 const SOURCES: Record<CliId, PackageRef> = {
   claude: { pkg: '@anthropic-ai/claude-code-win32-x64', pick: 'latest' },
   codex: { pkg: '@openai/codex', pick: 'win32-x64-suffix' },
-  gemini: { pkg: '@google/gemini-cli', pick: 'latest' }
+  gemini: { pkg: '', pick: 'latest' } // Antigravity CLI (agy.exe): sem pacote npm; copiada da instalação local
 };
 
 function findFile(dir: string, names: string[], depth = 6): string | null {
@@ -50,6 +50,14 @@ export async function prepareCli(id: CliId, destDir: string, opts: { fromPath?: 
   const target = join(destDir, id);
   const tmp = mkdtempSync(join(destDir, '.dl-'));
   try {
+    if (id === 'gemini') {
+      // agy.exe é um executável único (instalado em %LOCALAPPDATA%\\agy\\bin); não há pacote npm para baixar.
+      const src = opts.fromPath;
+      if (!src || !existsSync(src)) throw new Error('Antigravity CLI (agy.exe) não encontrada: instale-a no PC de preparo (comando agy) e rode de novo.');
+      mkdirSync(target, { recursive: true });
+      copyFileSync(src, join(target, 'agy.exe'));
+      return `gemini (agy) copiada de ${src} para ${target}`;
+    }
     try {
       const { url, version } = await tarballUrl(SOURCES[id]);
       log(`Baixando ${SOURCES[id].pkg}@${version}`);
@@ -64,20 +72,15 @@ export async function prepareCli(id: CliId, destDir: string, opts: { fromPath?: 
       if (t.status !== 0) throw new Error(`tar falhou: ${t.stderr}`);
       rmSync(target, { recursive: true, force: true });
       mkdirSync(target, { recursive: true });
-      if (id === 'gemini') {
-        cpSync(join(x, 'package'), target, { recursive: true });
-        if (!findFile(target, ['gemini.js'])) throw new Error('bundle/gemini.js não encontrado no pacote.');
-      } else {
-        const exe = findFile(x, [id === 'claude' ? 'claude.exe' : 'codex.exe']);
-        if (!exe) throw new Error('Executável não encontrado no pacote baixado.');
-        for (const f of readdirSync(dirname(exe))) {
-          const p = join(dirname(exe), f);
-          if (statSync(p).isFile()) copyFileSync(p, join(target, basename(p)));
-        }
+      const exe = findFile(x, [id === 'claude' ? 'claude.exe' : 'codex.exe']);
+      if (!exe) throw new Error('Executável não encontrado no pacote baixado.');
+      for (const f of readdirSync(dirname(exe))) {
+        const p = join(dirname(exe), f);
+        if (statSync(p).isFile()) copyFileSync(p, join(target, basename(p)));
       }
       return `${id} ${version} instalada em ${target}`;
     } catch (e) {
-      if (!opts.fromPath || id === 'gemini') throw e;
+      if (!opts.fromPath) throw e;
       log(`Download indisponível (${(e as Error).message}); copiando da instalação local.`);
       mkdirSync(target, { recursive: true });
       const src = opts.fromPath;

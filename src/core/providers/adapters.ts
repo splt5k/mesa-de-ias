@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Effort } from '../../shared/types';
 import { runProcess } from './runner';
@@ -183,57 +183,88 @@ export const codexAdapter: ProviderAdapter = {
   }
 };
 
-// ---------------------------------------------------------------- Gemini
+// ---------------------------------------------------------------- Gemini (Antigravity CLI)
+// O Gemini CLI antigo (@google/gemini-cli) foi substituído pela Antigravity CLI ("agy"), que usa a conta Google.
+const GEMINI_FAMILIES = ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen'];
+const GEMINI_EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh'];
+
+/** Família + esforço viram o id do modelo (o agy recusa --effort junto de um id que já traz sufixo). */
+export function geminiModelArgs(model: string, effort: string): string[] {
+  const fam = GEMINI_FAMILIES.find((f) => f === model);
+  if (fam) {
+    let e = effort === 'max' ? 'xhigh' : effort || 'medium';
+    if (fam === 'gemini-4-carbon' && e === 'xhigh') e = 'high'; // Carbon não tem XHigh
+    return ['--model', `${fam}-${e}`];
+  }
+  if (model) return ['--model', model];
+  return effort ? ['--effort', effort === 'max' ? 'xhigh' : effort] : [];
+}
+
 export const geminiAdapter: ProviderAdapter = {
   id: 'gemini',
-  label: 'Gemini',
-  exeNames: ['gemini'],
+  label: 'Gemini (Antigravity)',
+  exeNames: ['agy'],
   runtimeSubdir: 'gemini',
-  defaultModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+  defaultModels: GEMINI_FAMILIES,
   sessionPortability:
-    'Esperado: credencial OAuth em arquivo dentro de GEMINI_CLI_HOME/.gemini (portátil). NÃO VALIDADO em login real (sem conta autenticada neste PC).',
+    'Na sessão isolada o app redireciona USERPROFILE e força o token em arquivo (AGY_CLI_FORCE_FILE_TOKEN_STORAGE), então a credencial fica no cofre do pendrive e viaja com ele. No modo "sistema" a CLI usa o login do Windows (Gerenciador de Credenciais), que não é portátil.',
   capabilities: {
     images: false,
-    effort: false,
-    structuredOutput: false,
-    efforts: [],
-    validated: false,
+    effort: true,
+    structuredOutput: true,
+    efforts: GEMINI_EFFORTS,
+    validated: true,
     notes: [
-      'CLI 0.73.0 baixada e flags confirmadas (-p, --output-format json, --approval-mode plan, GEMINI_CLI_HOME). Autenticação e resposta real NÃO foram testadas (sem login neste PC).',
-      'Imagens e esforço de raciocínio: não suportados neste modo (não simulados).',
-      'Sem schema nativo: o JSON é exigido no prompt e validado pelo app (1 correção automática).',
-      'Modo read-only (--approval-mode plan) + ferramentas nativas desabilitadas na configuração isolada; o prompt também proíbe ferramentas.'
+      'CLI: Antigravity CLI (agy) — substitui o Gemini CLI. Prompt por stdin (stream-json), resposta em stream-json.',
+      'Executa com --mode plan --sandbox em pasta vazia: ferramentas de escrita/shell negadas (validado: arquivo não é criado).',
+      'Saída estruturada nativa via --json-schema. Esforço vira sufixo do modelo (ex.: gemini-4-carbon + high = gemini-4-carbon-high).',
+      'Imagens: não suportadas neste modo (não simuladas).'
     ]
   },
-  sessionEnv: (dir): Record<string, string> => (dir ? { GEMINI_CLI_HOME: dir } : {}),
-  loginArgs: () => [],
+  sessionEnv: (dir): Record<string, string> => (dir ? { USERPROFILE: dir, HOME: dir, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: 'true' } : {}),
+  loginArgs: () => [], // sem argumentos o agy abre o fluxo interativo de login Google
   logoutArgs: () => null,
   prepareSessionDir(dir) {
-    // desabilita ferramentas nativas na configuração isolada (best-effort, não validado)
-    const g = join(dir, '.gemini');
-    mkdirSync(g, { recursive: true });
-    const f = join(g, 'settings.json');
-    if (!existsSync(f)) writeFileSync(f, JSON.stringify({ tools: { core: [] }, general: { disableAutoUpdate: true }, privacy: { usageStatisticsEnabled: false } }, null, 2));
+    mkdirSync(join(dir, '.gemini'), { recursive: true });
   },
   async status(ctx) {
     const env = this.sessionEnv(ctx.sessionDir);
     const v = await cliRun(ctx, ['--version'], env);
-    if (v.spawnError || v.exitCode !== 0) return { state: 'erro', version: '', account: '', detail: v.spawnError || firstLine(v.stderr) || 'Falha ao executar' };
-    const version = firstLine(v.stdout);
-    const creds = ctx.sessionDir ? join(ctx.sessionDir, '.gemini', 'oauth_creds.json') : join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.gemini', 'oauth_creds.json');
-    if (existsSync(creds)) return { state: 'conectado', version, account: 'OAuth (arquivo de credencial presente)', detail: 'Credencial encontrada (validade só é confirmada no teste de conexão)' };
-    return { state: 'desconectado', version, account: '', detail: 'Sem credencial OAuth' };
+    const version = firstLine(v.stdout || v.stderr);
+    if (v.spawnError) return { state: 'erro', version: '', account: '', detail: v.spawnError };
+    const r = await cliRun(ctx, ['usage'], env, 30000);
+    const out = `${r.stdout}\n${r.stderr}`;
+    if (/sign in|not (logged|signed)|log in/i.test(out)) return { state: 'desconectado', version, account: '', detail: 'Não autenticado' };
+    if (/limit remaining/i.test(out)) return { state: 'conectado', version, account: 'Conta Google (Antigravity)', detail: 'Sessão ativa' };
+    return { state: 'erro', version, account: '', detail: firstLine(out) || 'Estado de autenticação desconhecido' };
   },
   buildInvocation(ctx, req) {
-    const args = ['-p', ' ', '--output-format', 'json', '--approval-mode', 'plan'];
-    if (req.model) args.push('-m', req.model);
+    const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--mode', 'plan', '--sandbox', ...geminiModelArgs(req.model, req.effort)];
+    if (req.schema) args.push('--json-schema', JSON.stringify(req.schema));
+    args.push('-p=');
+    const stdin = JSON.stringify({ event: 'user', message: { content: req.prompt } }) + '\n';
     const parse = (stdout: string) => {
-      const j = lastJsonObject(stdout);
-      if (j && typeof j.response === 'string') return { text: j.response };
-      if (j && j.error) return { text: '', error: JSON.stringify(j.error) };
-      return { text: stdout.trim() };
+      let res: Record<string, unknown> | null = null;
+      let streamed = '';
+      for (const l of stdout.split(/\r?\n/)) {
+        if (!l.startsWith('{')) continue;
+        try {
+          const o = JSON.parse(l);
+          if (o.event === 'result' && o.result) res = o.result;
+          else if (o.event === 'step_update' && o.step_update?.step_type === 'agent_response' && typeof o.step_update.text_delta === 'string') streamed += o.step_update.text_delta;
+        } catch {
+          /* ignora */
+        }
+      }
+      if (!res) return streamed.trim() ? { text: streamed.trim() } : { text: '', error: 'Saída da CLI sem evento de resultado.' };
+      if (res.status !== 'SUCCESS') return { text: '', error: String(res.error || res.status || 'erro da CLI') };
+      if (res.structured_output && typeof res.structured_output === 'object') return { text: JSON.stringify(res.structured_output) };
+      const text = String(res.response ?? '').trim();
+      const denied = Array.isArray(res.denied_actions) ? res.denied_actions.length : 0;
+      if (!text && denied) return { text: '', error: 'O modelo tentou usar uma ferramenta (negada pelo modo somente leitura) e não respondeu.' };
+      return { text };
     };
-    return { args, stdin: req.prompt, env: this.sessionEnv(ctx.sessionDir), parse };
+    return { args, stdin, env: this.sessionEnv(ctx.sessionDir), parse };
   }
 };
 

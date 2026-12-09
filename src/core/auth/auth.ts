@@ -24,6 +24,9 @@ export function validateNewPassword(pw: string): string | null {
   return null;
 }
 
+/** Caches/histórico das CLIs que não são credencial (evita inflar o cofre; ex.: conversas e binários do agy). */
+const VAULT_SKIP = /(^|\/)\.gemini\/antigravity-cli\/(conversations|brain|cache|log|bin|builtin|updater|tmp|crashes|daemon|voice_chats)$/;
+
 export class AuthService {
   private key: Buffer | null = null;
   constructor(private configFile: string, private sessionsDir: string, private runtimeDir: string) {}
@@ -89,8 +92,17 @@ export class AuthService {
     this.key = null;
   }
 
+  /** Apaga as sessões em claro; CLIs filhas podem segurar a pasta por instantes (EPERM no Windows), então tenta de novo antes de falhar. */
   wipeRuntime(): void {
-    rmSync(this.runtimeDir, { recursive: true, force: true });
+    for (let i = 0; ; i++) {
+      try {
+        rmSync(this.runtimeDir, { recursive: true, force: true });
+        return;
+      } catch (e) {
+        if (i >= 8) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+      }
+    }
   }
 
   /** Resíduo de fechamento abrupto: se o runtime existir na inicialização, não temos a chave; descarta-se (o cofre anterior permanece). */
@@ -140,7 +152,9 @@ export class AuthService {
       for (const name of readdirSync(dir)) {
         const full = join(dir, name);
         const st = statSync(full);
-        if (st.isDirectory()) walk(full);
+        if (st.isDirectory()) {
+          if (!VAULT_SKIP.test(relative(this.runtimeDir, full).split(sep).join('/'))) walk(full);
+        }
         else if (st.size < 20 * 1024 * 1024 && !name.endsWith('.lock')) {
           files.push({ p: relative(this.runtimeDir, full).split(sep).join('/'), b: readFileSync(full).toString('base64') });
         }

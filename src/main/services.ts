@@ -14,6 +14,7 @@ import { SettingsStore } from '../core/auth/settings';
 import { MeetingRepo } from '../core/meetings/repo';
 import { ProviderService } from '../core/providers/service';
 import { prepareCli } from '../core/providers/prepare';
+import { ADAPTERS } from '../core/providers/adapters';
 import { killAllChildren } from '../core/providers/runner';
 import { DebateRun, generateNarrative } from '../core/debate/engine';
 import { buildContext, estimateContext } from '../core/context/store';
@@ -211,7 +212,7 @@ export class MesaCore {
   async prepareCli(id: ProviderId): Promise<Result<string>> {
     try {
       const { defaultWhere } = await import('../core/providers/resolve');
-      const local = defaultWhere(id).find((p) => p.toLowerCase().endsWith('.exe'));
+      const local = defaultWhere(ADAPTERS[id].exeNames[0]).find((p) => p.toLowerCase().endsWith('.exe'));
       const msg = await prepareCli(id, this.paths.cliDir, { fromPath: local });
       this.infoCache = null;
       return { ok: true, data: msg };

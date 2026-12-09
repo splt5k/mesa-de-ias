@@ -9,7 +9,7 @@ Gerado na Etapa 0 (2026-12-09) com testes reais neste PC (Windows 11, Node 26.13
 | Git | repositório inicializado nesta etapa (a pasta só tinha `Mesa_de_IAs_goal.md`) |
 | `claude` | 2.1.337, instalado via npm global; **logado** (claude.ai) |
 | `codex` | 0.172.0 (`%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`); **logado** (ChatGPT) |
-| `gemini` | **não instalado** neste PC. Adaptador implementado a partir da documentação pública da CLI e **não validado em execução real** (declarado na UI como "não validado") |
+| `gemini` | **Antigravity CLI (`agy`) 1.5.27**, instalada e logada neste PC. Resposta real validada (sessão do sistema e teste automatizado `MESA_REAL=1`); login em sessão isolada depende do OAuth do usuário |
 | Electron | 45.x, `electron-builder` 26 (alvo `portable`), ícone embutido pelo rcedit |
 
 ## Achados por CLI (validados)
@@ -33,17 +33,21 @@ Gerado na Etapa 0 (2026-12-09) com testes reais neste PC (Windows 11, Node 26.13
 - Autenticação: `codex login status`; login `codex login`. Isolamento: `CODEX_HOME` respeitado (vazio → "Not logged in"). Credencial em `auth.json` (arquivo) → **portátil**. O Codex recusa criar helpers sob `%TEMP%`; o app usa diretórios dentro do pendrive.
 - **Shell desligado (validado):** `codex features list` expõe `shell_tool` e `unified_exec`; com `--disable shell_tool --disable unified_exec -c features.apps=false` o modelo respondeu que a sessão não tem ferramenta de shell (sem isso, tentava executar via PowerShell/`codex_apps`). Somado a `-s read-only` e cwd vazio no pendrive, a execução ocorre sem escrita/shell.
 
-### Gemini CLI (não instalada no PC; baixada para teste)
-- `npm run prepare:clis` baixou `@google/gemini-cli@0.73.0` do registro npm (pacote traz `bundle/gemini.js` autocontido) e a execução por Node/`ELECTRON_RUN_AS_NODE=1` foi validada (`--version` → 0.73.0).
-- Flags confirmadas com `--help`: `-p/--prompt` (headless; texto de stdin é anexado), `-m`, `-o json`, `--approval-mode default|auto_edit|yolo|plan` (`plan` = somente leitura, usado pelo app). `GEMINI_CLI_HOME` é respeitado (a CLI procura `<home>/.gemini/settings.json`); o `settings.json` com `tools.core: []` é aceito sem erro.
-- **Não validado:** login OAuth e resposta real (sem conta autenticada neste PC — a CLI respondeu "Please set an Auth method", como esperado). Imagens e esforço = não suportados/simulados. A tela de Conexões marca o Gemini como "não validado".
+### Gemini = Antigravity CLI (`agy`) — substitui o Gemini CLI antigo
+- Instalada no PC (`%LOCALAPPDATA%\agy\bin\agy.exe`, v1.5.27) e logada na conta Google do usuário. O `@google/gemini-cli` (npm) foi abandonado: o fluxo de contas Google passou para o `agy`.
+- Headless validado: `agy --input-format stream-json --output-format stream-json --mode plan --sandbox -p=` com o prompt por stdin como `{"event":"user","message":{"content":"..."}}` (o argumento `-p` não aceita prompt grande: limite de linha de comando do Windows; stdin aceitou 48 mil caracteres). Resposta no evento `result` (`response`, `structured_output`, `denied_actions`).
+- `--json-schema` nativo (volta `structured_output`). `--model <família>-<esforço>` (ex.: `gemini-4-carbon-high`); `--effort` conflita com ids que já têm sufixo, então o app compõe o id. Carbon não tem `xhigh`.
+- Somente leitura: `--mode plan --sandbox` em pasta vazia; teste pedindo para criar arquivo: nada foi criado e a ação saiu em `denied_actions`.
+- Isolamento: `ANTIGRAVITY_GEMINI_DIR`/`ANTIGRAVITY_APP_DATA_DIR`/`GEMINI_CLI_HOME` NÃO relocam o estado; o que funciona é sobrescrever `USERPROFILE`/`HOME` (a CLI então pede login: "Please sign in"). `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` força o token em arquivo (por padrão vai ao Gerenciador de Credenciais, `gemini:antigravity`). O cofre ignora conversas/caches/binários do `agy` (`VAULT_SKIP`).
+- Status: `agy usage` (sem login imprime "Please sign in"; logado lista limites).
+- **Não automatizável:** o OAuth Google dentro do perfil isolado (o app abre o `agy` interativo num console; o usuário aprova no navegador). Imagens = não suportadas.
 
 ## Portabilidade de sessão
 | Provedor | Onde fica a credencial | Viaja pronta no pendrive? |
 |---|---|---|
 | Claude | arquivo em `CLAUDE_CONFIG_DIR` | Sim (validado: arquivo `.credentials.json` existe) — pode exigir re-login se o token expirar |
 | Codex | `auth.json` em `CODEX_HOME` | Sim (validado: arquivo) |
-| Gemini | `GEMINI_CLI_HOME/.gemini/oauth_creds.json` (documentação pública) | Esperado que sim; **não validado** |
+| Gemini (agy) | token em arquivo sob `USERPROFILE`/.gemini (com `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`); padrão = Gerenciador de Credenciais | Isolada: esperado que sim (login não automatizável); sistema: não portátil |
 O app nunca extrai tokens: só empacota/criptografa (AES-256-GCM) o diretório de sessão que a própria CLI gravou.
 
 ## Decisões técnicas

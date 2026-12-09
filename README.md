@@ -22,7 +22,7 @@ data/meetings/<id>/    reuniões, eventos, anexos (snapshots), backups, log de m
 data/sessions/         cofre de sessões das CLIs (AES-256-GCM, chave derivada da senha)
 data/app-state/        perfil do Electron (userData) — nada em %APPDATA%
 data/.session-runtime/ sessão descriptografada, só enquanto o app está desbloqueado (apagada ao bloquear/fechar; resíduos são limpos ao abrir)
-runtime/clis/          CLIs portáteis: claude/claude.exe, codex/codex.exe, gemini/bundle/gemini.js
+runtime/clis/          CLIs portáteis: claude/claude.exe, codex/codex.exe, gemini/agy.exe
 ```
 Se a pasta do `.exe` não for gravável (mídia somente leitura), o app usa `%APPDATA%\MesaDeIAs` e mostra um aviso. Apenas uma instância roda por vez. Mover a pasta inteira para outro PC preserva reuniões e anexos; o histórico abre mesmo offline.
 
@@ -34,7 +34,7 @@ Na tela de desbloqueio use **Esqueci a senha**: a redefinição **apaga `config.
 |---|---|---|---|
 | Claude | `claude.exe` nativo (`-p --tools ""`, sem ferramentas) | Arquivo `.credentials.json` em `CLAUDE_CONFIG_DIR` → viaja no pendrive | Imagens, esforço e saída estruturada suportados e validados |
 | Codex | `codex.exe` (`exec -s read-only --ephemeral --ignore-user-config`) | `auth.json` em `CODEX_HOME` → viaja no pendrive | Shell desligado (`--disable shell_tool --disable unified_exec -c features.apps=false`, validado: o modelo informa que não há ferramenta de shell) + sandbox read-only + cwd vazio. Sem modelo escolhido usa o padrão da conta |
-| Gemini | `gemini.js` via `ELECTRON_RUN_AS_NODE=1` (`-p --approval-mode plan`) | Esperado em arquivo (`GEMINI_CLI_HOME`) | **Não validado em login real** neste desenvolvimento; imagens/esforço marcados como não suportados |
+| Gemini (Antigravity CLI, `agy`) | `agy.exe` (`--input-format stream-json --mode plan --sandbox`, prompt por stdin, `--json-schema`) | Isolada: `USERPROFILE`/`HOME` redirecionados + `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` (token em arquivo, no cofre). Modo sistema: Gerenciador de Credenciais do Windows (não portátil) | Resposta real validada no modo sistema. O login em sessão isolada depende do seu OAuth Google (não automatizável); imagens não suportadas |
 
 Por padrão a sessão é **isolada** (credenciais dentro do cofre do pendrive). O modo **sistema** reutiliza o login já existente no PC e a CLI do `PATH` — conveniente, mas arquivos como `CLAUDE.md`/hooks do usuário podem contaminar os prompts e a anonimização. Nenhuma API key é usada; nada de scraping de cookies.
 
@@ -68,4 +68,4 @@ npm run build:portable # gera release/MesaDeIAs-portable-<versão>.exe (ícone p
 - **Rate limit/timeout**: aparece no card do participante; o debate segue com os demais e nada se perde.
 
 ## Limitações conhecidas
-Gemini sem validação de login real; formatos binários/PDF não suportados no MVP; o motor não retoma um ciclo interrompido pelo fechamento do app (a reunião é marcada “Encerrada com falha parcial” com tudo preservado).
+Gemini: o login dentro da sessão isolada (OAuth Google) precisa ser feito por você em Conexões; formatos binários/PDF não suportados no MVP; o motor não retoma um ciclo interrompido pelo fechamento do app (a reunião é marcada “Encerrada com falha parcial” com tudo preservado).

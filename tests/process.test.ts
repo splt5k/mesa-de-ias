@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { runProcess, liveChildCount } from '../src/core/providers/runner';
 import { resolveCli, targetFromCmdShim } from '../src/core/providers/resolve';
-import { claudeAdapter, codexAdapter, geminiAdapter } from '../src/core/providers/adapters';
+import { claudeAdapter, codexAdapter, geminiAdapter, geminiModelArgs } from '../src/core/providers/adapters';
 import { ProviderService } from '../src/core/providers/service';
 
 const dirs: string[] = [];
@@ -51,8 +51,8 @@ describe('execução de processos', () => {
 describe('resolução de CLIs e adaptadores', () => {
   it('prefere runtime/clis; roda scripts JS via runtime Node/Electron; fallback PATH respeita a permissão', () => {
     const cli = tmp();
-    mkdirSync(join(cli, 'gemini', 'bundle'), { recursive: true });
-    writeFileSync(join(cli, 'gemini', 'bundle', 'gemini.js'), 'console.log(1)');
+    mkdirSync(join(cli, 'gemini'), { recursive: true });
+    writeFileSync(join(cli, 'gemini', 'index.js'), 'console.log(1)');
     const r = resolveCli(geminiAdapter, { cliDir: cli, allowPath: false, nodeExec: 'ELECTRON', nodeIsElectron: true });
     expect(r!.source).toBe('runtime');
     expect(r!.command).toBe('ELECTRON');
@@ -84,7 +84,16 @@ describe('resolução de CLIs e adaptadores', () => {
     expect(x.args).not.toContain('-m');
     expect(x.args.at(-1)).toBe('-');
     expect(x.env.CODEX_HOME).toBe('S:\\sess\\codex');
-    expect(geminiAdapter.buildInvocation({ ...ctx, sessionDir: 'S:\\g' }, { prompt: 'p', model: '', effort: '', images: [], timeoutMs: 1 }).env.GEMINI_CLI_HOME).toBe('S:\\g');
+    const g = geminiAdapter.buildInvocation({ ...ctx, sessionDir: 'S:\g' }, { prompt: 'olá', model: 'gemini-4-carbon', effort: 'xhigh', images: [], schema: { a: 1 }, timeoutMs: 1 });
+    expect(g.env).toMatchObject({ USERPROFILE: 'S:\g', HOME: 'S:\g', AGY_CLI_FORCE_FILE_TOKEN_STORAGE: 'true' });
+    expect(g.args).toEqual(expect.arrayContaining(['--input-format', 'stream-json', '--mode', 'plan', '--sandbox', '--json-schema', '-p=']));
+    expect(g.args[g.args.indexOf('--model') + 1]).toBe('gemini-4-carbon-high'); // Carbon não tem xhigh
+    expect(g.args).not.toContain('--effort');
+    expect(JSON.parse(g.stdin!)).toEqual({ event: 'user', message: { content: 'olá' } });
+    expect(geminiModelArgs('gemini-4-hydrogen', 'max')).toEqual(['--model', 'gemini-4-hydrogen-xhigh']);
+    expect(geminiModelArgs('gemini-4-neon', '')).toEqual(['--model', 'gemini-4-neon-medium']);
+    expect(geminiModelArgs('gemini-4-neon-low', 'high')).toEqual(['--model', 'gemini-4-neon-low']);
+    expect(geminiModelArgs('', 'high')).toEqual(['--effort', 'high']);
     expect(claudeAdapter.buildInvocation({ ...ctx, sessionDir: '' }, { prompt: 'p', model: '', effort: '', images: [], timeoutMs: 1 }).env).toEqual({});
   });
   it('parsers de saída das CLIs', () => {
@@ -97,20 +106,28 @@ describe('resolução de CLIs e adaptadores', () => {
     expect(cx.parse(jl, '').text).toBe('resp');
     expect(cx.parse(JSON.stringify({ type: 'turn.failed', error: { message: 'modelo não suportado' } }), '').error).toBe('modelo não suportado');
     const ge = geminiAdapter.buildInvocation(ctx, { prompt: '', model: '', effort: '', images: [], timeoutMs: 1 });
-    expect(ge.parse(JSON.stringify({ response: 'oi' }), '').text).toBe('oi');
+    const ev = (o: unknown) => JSON.stringify(o);
+    expect(ge.parse([ev({ event: 'init' }), ev({ event: 'result', result: { status: 'SUCCESS', response: 'oi\n' } })].join('\n'), '').text).toBe('oi');
+    expect(ge.parse(ev({ event: 'result', result: { status: 'SUCCESS', response: '{"a":1}\n', structured_output: { a: 1 } } }), '').text).toBe('{"a":1}');
+    expect(ge.parse(ev({ event: 'result', result: { status: 'ERROR', error: 'cota esgotada' } }), '').error).toBe('cota esgotada');
+    expect(ge.parse(ev({ event: 'result', result: { status: 'SUCCESS', response: '', denied_actions: [{ action: 'read_file' }] } }), '').error).toMatch(/ferramenta/);
+    expect(ge.parse('lixo', '').error).toMatch(/sem evento/);
   });
   it('ProviderService com CLI falsa: estado, invocação, erro de processo, timeout e CLI ausente', async () => {
     const root = tmp();
     const cliDir = join(root, 'clis');
-    mkdirSync(join(cliDir, 'gemini', 'bundle'), { recursive: true });
-    // "gemini" falso em Node: --version, e responde JSON com a resposta ecoando o stdin
-    writeFileSync(join(cliDir, 'gemini', 'bundle', 'gemini.js'), `
+    mkdirSync(join(cliDir, 'gemini'), { recursive: true });
+    // "agy" falso em Node: --version, usage (autenticação) e resposta stream-json ecoando o prompt
+    writeFileSync(join(cliDir, 'gemini', 'index.js'), `
       const a = process.argv.slice(2);
       if (a.includes('--version')) { console.log('9.9.9'); process.exit(0); }
+      if (a[0] === 'usage') { console.error('Error: Please sign in to view account usage.'); process.exit(1); }
       let s=''; process.stdin.on('data',d=>s+=d); process.stdin.on('end',()=>{
-        if (s.includes('FALHAR')) { console.error('429 rate limit'); process.exit(1); }
-        if (s.includes('DORMIR')) { setInterval(()=>{},1000); return; }
-        console.log(JSON.stringify({response:'eco:'+s}));
+        const p = JSON.parse(s.trim()).message.content;
+        const out = (r) => console.log(JSON.stringify({event:'result',result:r}));
+        if (p.includes('FALHAR')) { out({status:'ERROR',error:'429 rate limit'}); process.exit(1); }
+        if (p.includes('DORMIR')) { setInterval(()=>{},1000); return; }
+        out({status:'SUCCESS',response:'eco:'+p+'\\n'});
       });`);
     const svc = new ProviderService({ cliDir, sessionRuntimeDir: join(root, 'sess'), sandboxRoot: join(root, 'sb'), nodeExec: process.execPath, nodeIsElectron: false, getPrefs: () => ({ model: '', effort: '', sessionMode: 'isolada', allowPathFallback: false, models: [] }) });
     const info = await svc.info('gemini');

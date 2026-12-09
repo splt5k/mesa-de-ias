@@ -17,12 +17,12 @@ void DEFAULT_LIMITS;
 const schema = { type: 'object', properties: { resposta: { type: 'string' } }, required: ['resposta'], additionalProperties: false };
 
 describe.skipIf(!REAL)('CLIs reais', () => {
-  for (const id of ['claude', 'codex'] as const) {
+  for (const id of ['claude', 'codex', 'gemini'] as const) {
     it(`${id}: status + invoke estruturado`, async () => {
       const info = await svc.info(id);
       console.log(id, info.state, info.version, info.account, info.cliPath);
       expect(info.state).toBe('conectado');
-      const r = await svc.invoke(id, { prompt: 'Preencha o campo resposta com a palavra ok.', model: id === 'claude' ? 'haiku' : '', effort: '', images: [], schema, timeoutMs: 120000 });
+      const r = await svc.invoke(id, { prompt: 'Preencha o campo resposta com a palavra ok.', model: id === 'claude' ? 'haiku' : id === 'gemini' ? 'gemini-4-carbon' : '', effort: id === 'gemini' ? 'low' : '', images: [], schema, timeoutMs: 120000 });
       console.log(id, r);
       expect(r.ok).toBe(true);
       expect(JSON.parse(r.text).resposta.toLowerCase()).toContain('ok');
