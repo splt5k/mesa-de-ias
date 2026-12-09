@@ -33,7 +33,7 @@ Na tela de desbloqueio use **Esqueci a senha**: a redefinição **apaga `config.
 | Provedor | Execução | Sessão portátil | Observações |
 |---|---|---|---|
 | Claude | `claude.exe` nativo (`-p --tools ""`, sem ferramentas) | Arquivo `.credentials.json` em `CLAUDE_CONFIG_DIR` → viaja no pendrive | Imagens, esforço e saída estruturada suportados e validados |
-| Codex | `codex.exe` (`exec -s read-only --ephemeral --ignore-user-config`) | `auth.json` em `CODEX_HOME` → viaja no pendrive | **Limitação:** a CLI não permite desligar a ferramenta de shell; ela não escreve nem acessa rede (read-only), mas pode ler. Mitigação: cwd vazio dedicado. Sem modelo escolhido usa o padrão da conta |
+| Codex | `codex.exe` (`exec -s read-only --ephemeral --ignore-user-config`) | `auth.json` em `CODEX_HOME` → viaja no pendrive | Shell desligado (`--disable shell_tool --disable unified_exec -c features.apps=false`, validado: o modelo informa que não há ferramenta de shell) + sandbox read-only + cwd vazio. Sem modelo escolhido usa o padrão da conta |
 | Gemini | `gemini.js` via `ELECTRON_RUN_AS_NODE=1` (`-p --approval-mode plan`) | Esperado em arquivo (`GEMINI_CLI_HOME`) | **Não validado em login real** neste desenvolvimento; imagens/esforço marcados como não suportados |
 
 Por padrão a sessão é **isolada** (credenciais dentro do cofre do pendrive). O modo **sistema** reutiliza o login já existente no PC e a CLI do `PATH` — conveniente, mas arquivos como `CLAUDE.md`/hooks do usuário podem contaminar os prompts e a anonimização. Nenhuma API key é usada; nada de scraping de cookies.
@@ -68,4 +68,4 @@ npm run build:portable # gera release/MesaDeIAs-portable-<versão>.exe (ícone p
 - **Rate limit/timeout**: aparece no card do participante; o debate segue com os demais e nada se perde.
 
 ## Limitações conhecidas
-Gemini sem validação de login real; Codex pode ler (não escrever) arquivos; formatos binários/PDF não suportados no MVP; o motor não retoma um ciclo interrompido pelo fechamento do app (a reunião é marcada “Encerrada com falha parcial” com tudo preservado).
+Gemini sem validação de login real; formatos binários/PDF não suportados no MVP; o motor não retoma um ciclo interrompido pelo fechamento do app (a reunião é marcada “Encerrada com falha parcial” com tudo preservado).

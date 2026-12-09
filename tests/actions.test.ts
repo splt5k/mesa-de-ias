@@ -51,6 +51,13 @@ describe('fila de ações autorizadas', () => {
     await expect(m.rollback(c.id)).rejects.toThrow(/alterado/);
     expect(readFileSync(join(ws, 'novo', 'x.txt'), 'utf8')).toBe('alterado depois');
   });
+  it('propostas idênticas pendentes são deduplicadas', () => {
+    const { m } = setup();
+    const a = m.propose(1, 'P1', A({ tipo: 'criar_arquivo', caminho: 'd.txt', conteudo: 'x' }));
+    const b = m.propose(1, 'P2', A({ tipo: 'criar_arquivo', caminho: 'd.txt', conteudo: 'x' }));
+    expect(b.id).toBe(a.id);
+    expect(m.list()).toHaveLength(1);
+  });
   it('rejeitar não executa; path traversal é recusado e registrado como falha', async () => {
     const { ws, m } = setup();
     const r = m.propose(1, 'P', A({ tipo: 'criar_arquivo', caminho: 'z.txt', conteudo: 'x' }));

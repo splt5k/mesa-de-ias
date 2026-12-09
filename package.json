@@ -12,7 +12,7 @@
     "test": "vitest run",
     "icons": "node scripts/build-icons.mjs",
     "prepare:clis": "node scripts/prepare-portable-clis.mjs",
-    "build:portable": "npm run icons && npm run build && electron-builder --win portable --config electron-builder.yml"
+    "build:portable": "npm run icons && npm run build && electron-builder --win portable --config electron-builder.yml && node scripts/post-build.mjs"
   },
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",

@@ -31,7 +31,7 @@ Gerado na Etapa 0 (2026-12-09) com testes reais neste PC (Windows 11, Node 26.13
   - O `config.toml` do usuário define um modelo que a conta ChatGPT rejeita (`gpt-6.2-sol`); com `--ignore-user-config` e **sem `-m`** funciona (modelo padrão da conta). O app só passa `-m` se o usuário escolher.
   - `--output-schema` validado (modo estrito: todas as propriedades `required`, `additionalProperties:false`; os schemas do app seguem isso).
 - Autenticação: `codex login status`; login `codex login`. Isolamento: `CODEX_HOME` respeitado (vazio → "Not logged in"). Credencial em `auth.json` (arquivo) → **portátil**. O Codex recusa criar helpers sob `%TEMP%`; o app usa diretórios dentro do pendrive.
-- **Limitação real:** não existe flag para desligar a ferramenta de shell. `-s read-only` impede escrita e rede, mas o modelo ainda pode *ler* arquivos/rodar comandos de leitura. Mitigação: cwd vazio dedicado dentro do pendrive; o prompt proíbe uso de ferramentas; nenhuma escrita possível. Documentado no README.
+- **Shell desligado (validado):** `codex features list` expõe `shell_tool` e `unified_exec`; com `--disable shell_tool --disable unified_exec -c features.apps=false` o modelo respondeu que a sessão não tem ferramenta de shell (sem isso, tentava executar via PowerShell/`codex_apps`). Somado a `-s read-only` e cwd vazio no pendrive, a execução ocorre sem escrita/shell.
 
 ### Gemini CLI (não instalada no PC; baixada para teste)
 - `npm run prepare:clis` baixou `@google/gemini-cli@0.73.0` do registro npm (pacote traz `bundle/gemini.js` autocontido) e a execução por Node/`ELECTRON_RUN_AS_NODE=1` foi validada (`--version` → 0.73.0).

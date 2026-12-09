@@ -130,7 +130,7 @@ export const codexAdapter: ProviderAdapter = {
     efforts: CODEX_EFFORTS,
     validated: true,
     notes: [
-      'Sandbox read-only, sem rede, cwd vazio. LIMITAÇÃO: a CLI não permite desligar a ferramenta de shell; ela não consegue escrever, mas pode ler arquivos/rodar comandos de leitura.',
+      'Sandbox read-only, cwd vazio, ferramenta de shell desligada (--disable shell_tool/unified_exec, apps off): validado — o modelo responde que não há shell.',
       'Sem modelo escolhido, usa o padrão da conta (o modelo do config.toml do usuário é ignorado).',
       'Saída estruturada via --output-schema (modo estrito).'
     ]
@@ -151,7 +151,7 @@ export const codexAdapter: ProviderAdapter = {
     return { state: 'erro', version, account: '', detail: firstLine(out) || 'Estado desconhecido' };
   },
   buildInvocation(ctx, req) {
-    const args = ['exec', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', '-s', 'read-only', '--json', '-C', ctx.sandboxDir];
+    const args = ['exec', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', '-s', 'read-only', '--disable', 'shell_tool', '--disable', 'unified_exec', '-c', 'features.apps=false', '--json', '-C', ctx.sandboxDir];
     if (req.model) args.push('-m', req.model);
     if (req.effort) args.push('-c', `model_reasoning_effort="${req.effort === 'xhigh' || req.effort === 'max' ? 'high' : req.effort}"`);
     if (req.schema) {

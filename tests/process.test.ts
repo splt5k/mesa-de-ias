@@ -80,7 +80,7 @@ describe('resolução de CLIs e adaptadores', () => {
     expect(c.env.CLAUDE_CONFIG_DIR).toBe('S:\\sess\\claude');
     expect(c.stdin).toBe('p');
     const x = codexAdapter.buildInvocation({ ...ctx, sessionDir: 'S:\\sess\\codex' }, { prompt: 'p', model: '', effort: 'low', images: [{ path: 'i.png', mime: 'image/png' }], schema: { a: 1 }, timeoutMs: 1 });
-    expect(x.args).toEqual(expect.arrayContaining(['exec', '--ephemeral', '--ignore-user-config', '--ignore-rules', '-s', 'read-only', '--output-schema', '-i', 'i.png']));
+    expect(x.args).toEqual(expect.arrayContaining(['exec', '--ephemeral', '--ignore-user-config', '--ignore-rules', '-s', 'read-only', '--disable', 'shell_tool', '--disable', 'unified_exec', '--output-schema', '-i', 'i.png']));
     expect(x.args).not.toContain('-m');
     expect(x.args.at(-1)).toBe('-');
     expect(x.env.CODEX_HOME).toBe('S:\\sess\\codex');
