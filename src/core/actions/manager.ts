@@ -132,8 +132,8 @@ export class ActionManager {
   propose(cycle: number, proposedBy: string, proposal: AcaoProposta): ActionRecord {
     const all = this.list();
     // várias IAs/rodadas podem propor a mesma ação: mantém uma só pendente
-    const key = JSON.stringify(proposal);
-    const dup = all.find((r) => r.status === 'pendente' && JSON.stringify(r.proposal) === key);
+    const same = (a: AcaoProposta) => JSON.stringify({ ...a, justificativa: '' });
+    const dup = all.find((r) => r.status === 'pendente' && same(r.proposal) === same(proposal));
     if (dup) return dup;
     const rec: ActionRecord = {
       id: randomUUID(), meetingId: this.meetingId, cycle, proposedBy, proposal, status: 'pendente', resourceKey: this.resourceKey(proposal),

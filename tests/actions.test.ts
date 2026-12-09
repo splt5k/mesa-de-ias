@@ -54,7 +54,7 @@ describe('fila de ações autorizadas', () => {
   it('propostas idênticas pendentes são deduplicadas', () => {
     const { m } = setup();
     const a = m.propose(1, 'P1', A({ tipo: 'criar_arquivo', caminho: 'd.txt', conteudo: 'x' }));
-    const b = m.propose(1, 'P2', A({ tipo: 'criar_arquivo', caminho: 'd.txt', conteudo: 'x' }));
+    const b = m.propose(1, 'P2', A({ tipo: 'criar_arquivo', caminho: 'd.txt', conteudo: 'x', justificativa: 'outra justificativa' }));
     expect(b.id).toBe(a.id);
     expect(m.list()).toHaveLength(1);
   });
