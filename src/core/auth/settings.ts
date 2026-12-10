@@ -14,7 +14,7 @@ export function defaultSettings(ownerName = ''): AppSettings {
     sendOnEnter: true,
     providers: {
       claude: prefs(['sonnet', 'opus', 'haiku'], 'isolada'),
-      codex: prefs(['gpt-5.4', 'gpt-5.4-mini', 'gpt-5.3-codex', 'o3'], 'isolada'),
+      codex: prefs(['gpt-5.3-codex', 'gpt-5.2-codex', 'o4-mini'], 'isolada'),
       gemini: prefs(['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen'], 'sistema')
     },
     panels: { left: true, right: true, bottom: false },

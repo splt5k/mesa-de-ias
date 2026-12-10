@@ -29,6 +29,20 @@ export function appendJsonl(file: string, obj: unknown): void {
   appendFileSync(file, JSON.stringify(obj) + '\n', 'utf8');
 }
 
+/** Reescreve um arquivo JSONL de forma atômica (temp + rename). */
+export function writeJsonlAtomic(file: string, items: unknown[]): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  const content = items.length ? items.map((x) => JSON.stringify(x)).join('\n') + '\n' : '';
+  writeFileSync(tmp, content, 'utf8');
+  try {
+    renameSync(tmp, file);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
 export function readJsonl<T>(file: string): T[] {
   if (!existsSync(file)) return [];
   const out: T[] = [];

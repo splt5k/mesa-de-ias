@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Effort, ProviderQuota, TurnUsage } from '../../shared/types';
 import { runProcess } from './runner';
+import { fetchClaudeQuota, fetchCodexQuota } from './quota';
 import type { InvokeRequest, ProviderAdapter, ProviderEnvCtx, ProviderStatusResult } from './types';
 
 function cliRun(ctx: ProviderEnvCtx, args: string[], env: Record<string, string>, timeoutMs = 20000) {
@@ -68,7 +69,8 @@ export const claudeAdapter: ProviderAdapter = {
     const j = lastJsonObject(r.stdout);
     if (j && j.loggedIn === true) {
       const acct = [j.email, j.orgName, j.authMethod].filter((x) => typeof x === 'string' && x).join(' · ');
-      return { state: 'conectado', version, account: acct, detail: 'Sessão ativa' };
+      const quota = await fetchClaudeQuota(ctx.sessionDir);
+      return { state: 'conectado', version, account: acct, detail: 'Sessão ativa', quota };
     }
     if (j && j.loggedIn === false) return { state: 'desconectado', version, account: '', detail: 'Não autenticado' };
     return { state: 'erro', version, account: '', detail: firstLine(r.stderr) || 'Não foi possível ler o estado de autenticação' };
@@ -129,7 +131,7 @@ export const codexAdapter: ProviderAdapter = {
   label: 'OpenAI / Codex',
   exeNames: ['codex'],
   runtimeSubdir: 'codex',
-  defaultModels: ['gpt-5.4', 'gpt-5.4-mini', 'gpt-5.3-codex', 'o3'],
+  defaultModels: ['gpt-5.3-codex', 'gpt-5.2-codex', 'o4-mini'],
   sessionPortability:
     'A credencial é o arquivo auth.json dentro de CODEX_HOME: a sessão viaja pronta no pendrive (cofre criptografado).',
   capabilities: {
@@ -156,7 +158,10 @@ export const codexAdapter: ProviderAdapter = {
     const out = `${r.stdout}\n${r.stderr}`;
     if (/not logged in/i.test(out)) return { state: 'desconectado', version, account: '', detail: 'Não autenticado' };
     const m = out.match(/Logged in using ([^\r\n]+)/i);
-    if (m) return { state: 'conectado', version, account: m[1].trim(), detail: 'Sessão ativa' };
+    if (m) {
+      const quota = await fetchCodexQuota(ctx.sessionDir);
+      return { state: 'conectado', version, account: m[1].trim(), detail: 'Sessão ativa', quota };
+    }
     return { state: 'erro', version, account: '', detail: firstLine(out) || 'Estado desconhecido' };
   },
   buildInvocation(ctx, req) {
@@ -242,7 +247,7 @@ export const geminiAdapter: ProviderAdapter = {
     mkdirSync(join(dir, '.gemini'), { recursive: true });
   },
   async status(ctx) {
-    const env = this.sessionEnv(ctx.sessionDir);
+    const env = ctx.sessionDir ? this.sessionEnv(ctx.sessionDir) : { USERPROFILE: ctx.sandboxDir, HOME: ctx.sandboxDir };
     const v = await cliRun(ctx, ['--version'], env);
     const version = firstLine(v.stdout || v.stderr);
     if (v.spawnError) return { state: 'erro', version: '', account: '', detail: v.spawnError };
@@ -293,7 +298,8 @@ export const geminiAdapter: ProviderAdapter = {
       if (!text && denied) return { text: '', error: 'O modelo tentou usar uma ferramenta (negada pelo modo somente leitura) e não respondeu.' };
       return { text, usage };
     };
-    return { args, stdin, env: this.sessionEnv(ctx.sessionDir), parse };
+    const env = ctx.sessionDir ? this.sessionEnv(ctx.sessionDir) : { USERPROFILE: ctx.sandboxDir, HOME: ctx.sandboxDir };
+    return { args, stdin, env, parse };
   }
 };
 

@@ -357,18 +357,23 @@ export class MesaCore {
         resourcesDigest: this.resourcesDigest(id),
         actionsDigest: () => actions.digest(),
         historyDigest: () => {
-          const evs = this.repo.events(id).slice(-12);
+          const evs = this.repo.events(id).slice(-20);
           return evs
             .flatMap((e) => {
-              if (e.type === 'chair') return [`Usuário: ${e.text.slice(0, 500)}`];
+              if (e.type === 'chair') return [`Usuário (ciclo ${e.cycle}): ${e.text.slice(0, 600)}`];
+              if (e.type === 'report') {
+                const v = e.narrative?.text || e.report.consensos[0]?.texto || e.report.consensosParciais[0]?.texto || '';
+                return v ? [`Veredito do ciclo ${e.cycle}: ${v.slice(0, 700)}`] : [];
+              }
               if (e.type === 'turn' && e.status === 'ok') {
-                const body = e.kind === 'chat' ? e.raw : e.structured && 'proposta' in e.structured ? e.structured.proposta : e.structured && 'posicao_final' in e.structured ? e.structured.posicao_final : '';
-                return body ? [`${PROVIDER_LABEL[e.provider]}: ${body.slice(0, 500)}`] : [];
+                const body = e.kind === 'chat' ? e.raw : e.structured && 'posicao_final' in e.structured ? e.structured.posicao_final : e.structured && 'proposta' in e.structured ? e.structured.proposta : '';
+                return body ? [`${PROVIDER_LABEL[e.provider]} (ciclo ${e.cycle}): ${body.slice(0, 450)}`] : [];
               }
               return [];
             })
             .join('\n');
         },
+        autoVerdict: true,
         notify: (title, body) => this.send('notify', { title, body })
       });
       this.runs.set(id, run);
@@ -406,6 +411,17 @@ export class MesaCore {
       return fail(e);
     }
   }
+  editPrompt(id: string, eventId: string, text: string, mode?: CycleMode): Result {
+    try {
+      if (!text.trim()) throw new Error('Escreva uma mensagem antes de reenviar.');
+      if (this.runs.get(id)?.isRunning()) throw new Error('Pare o ciclo em andamento antes de editar uma mensagem.');
+      const { prevMode } = this.repo.rewindToEvent(id, eventId);
+      this.send('meeting:changed', { meetingId: id });
+      return this.startCycle(id, text, mode ?? prevMode);
+    } catch (e) {
+      return fail(e);
+    }
+  }
   pause(id: string): Result {
     const r = this.runs.get(id);
     if (!r?.isRunning()) return { ok: false, error: 'Nenhum ciclo em execução.' };
@@ -438,12 +454,15 @@ export class MesaCore {
   }
   async generateNarrative(id: string, cycle: number, reporter: ProviderId): Promise<Result> {
     try {
-      const rep = [...this.repo.events(id)].reverse().find((e): e is ReportEvent => e.type === 'report' && e.cycle === cycle);
+      const evs = this.repo.events(id);
+      const rep = [...evs].reverse().find((e): e is ReportEvent => e.type === 'report' && e.cycle === cycle);
       if (!rep) throw new Error('Relatório do ciclo não encontrado.');
+      const pautaEv = evs.find((e) => e.type === 'chair' && e.cycle === cycle && e.kind === 'pauta');
+      const pauta = pautaEv && pautaEv.type === 'chair' ? pautaEv.text : '';
       const m = this.repo.get(id);
       const part = m.participants.find((p) => p.provider === reporter);
       const pr = this.settings.prefs(reporter);
-      const nar = await generateNarrative((p, req) => this.providers.invoke(p, req), reporter, part?.model || pr.model, rep.report, m.limits.perReplyTimeoutSec * 1000);
+      const nar = await generateNarrative((p, req) => this.providers.invoke(p, req), reporter, part?.model || pr.model, rep.report, m.limits.perReplyTimeoutSec * 1000, pauta);
       const ev: ReportEvent = { ...rep, id: randomUUID(), at: new Date().toISOString(), narrative: nar };
       this.repo.appendEvent(id, ev);
       this.send('meeting:event', { meetingId: id, event: ev });

@@ -104,7 +104,7 @@ export class AuthService {
       } catch (e) {
         if (i >= 8) {
           // pastas de sistema criadas no perfil isolado (junctions/ACL) resistem ao rmSync: tenta o rmdir do Windows
-          try { execFileSync('cmd.exe', ['/d', '/c', 'rd', '/s', '/q', this.runtimeDir], { stdio: 'ignore', timeout: 20000 }); } catch { /* segue */ }
+          try { execFileSync('cmd.exe', ['/d', '/c', 'rd', '/s', '/q', this.runtimeDir], { stdio: 'ignore', timeout: 20000, windowsHide: true }); } catch { /* segue */ }
           if (!existsSync(this.runtimeDir)) return;
           throw e;
         }

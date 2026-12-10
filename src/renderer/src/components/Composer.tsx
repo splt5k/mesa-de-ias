@@ -8,8 +8,8 @@ import { Icon } from './Icon';
 import { ImageThumb, TextItemModal } from './ItemViews';
 import { Button, IconButton } from './ui';
 
-const BIG_CHARS = 1500;
-const BIG_LINES = 25;
+const BIG_CHARS = 6000;
+const BIG_LINES = 80;
 const MAX_H = 220;
 
 interface Staged { id: string; kind: 'imagem' | 'texto'; name: string; chars: number; lines: number }

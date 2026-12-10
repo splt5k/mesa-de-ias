@@ -1,6 +1,6 @@
 import { PROVIDER_LABEL, type AuditReport, type EstruturaDebate, type EstruturaR1, type EstruturaRevisao, type Meeting, type Outcome, type ProviderId, type Turn } from '../../shared/types';
 import { letterOf } from './anonymize';
-import { normText } from './convergence';
+import { normText, similarity } from './convergence';
 
 export type EndCause = 'completo' | 'estagnacao' | 'limite_rodadas' | 'limite_tempo' | 'manual' | 'falha';
 
@@ -23,13 +23,16 @@ function latestBy<T extends Turn>(turns: T[], pred: (t: Turn) => boolean): T[] {
 }
 
 function dedupe<T extends { texto: string }>(xs: T[]): T[] {
-  const seen = new Set<string>();
-  return xs.filter((x) => {
+  const kept: T[] = [];
+  const norms: string[] = [];
+  for (const x of xs) {
     const k = normText(x.texto);
-    if (!k || seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
+    if (!k) continue;
+    if (norms.some((n) => n === k || similarity(n, k) >= 0.48)) continue;
+    norms.push(k);
+    kept.push(x);
+  }
+  return kept;
 }
 
 /** Gera o Quadro Auditável deterministicamente a partir dos dados estruturados. */

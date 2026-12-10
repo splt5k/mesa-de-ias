@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { PROVIDER_IDS, type Meeting, type MeetingEvent, type MeetingLimits, type MeetingSummary, type ParticipantConfig, type ProviderId } from '../../shared/types';
-import { appendJsonl, readJson, readJsonl, writeJsonAtomic } from '../storage/atomic';
+import { appendJsonl, readJson, readJsonl, writeJsonAtomic, writeJsonlAtomic } from '../storage/atomic';
 import { assignLabels } from '../debate/anonymize';
 import { ContextStore } from '../context/store';
 import { ActionManager } from '../actions/manager';
@@ -96,6 +96,27 @@ export class MeetingRepo {
   }
   events(id: string): MeetingEvent[] {
     return readJsonl<MeetingEvent>(join(this.meetingDir(id), 'events.jsonl'));
+  }
+
+  /** Descarta o evento `eventId` e tudo que veio depois, voltando o histórico para aquele ponto. */
+  rewindToEvent(id: string, eventId: string): { prevMode: 'debate' | 'rapido'; removed: number } {
+    const all = this.events(id);
+    const idx = all.findIndex((e) => e.id === eventId);
+    if (idx < 0) throw new Error('Mensagem não encontrada no histórico.');
+    const target = all[idx];
+    const cycleEvents = all.slice(idx).filter((e) => e.cycle === target.cycle);
+    const prevMode: 'debate' | 'rapido' = cycleEvents.some((e) => e.type === 'stage' || e.type === 'report') ? 'debate' : 'rapido';
+    const kept = all.slice(0, idx);
+    writeJsonlAtomic(join(this.meetingDir(id), 'events.jsonl'), kept);
+    const cycleCount = kept.reduce((max, e) => Math.max(max, e.cycle), 0);
+    const m = this.get(id);
+    this.update(id, {
+      cycleCount,
+      state: kept.length > 0 ? 'Concluída' : 'Rascunho',
+      closeReason: ''
+    });
+    void m;
+    return { prevMode, removed: all.length - kept.length };
   }
 
   context(id: string): ContextStore {

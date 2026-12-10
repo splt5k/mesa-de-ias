@@ -269,3 +269,36 @@ describe('ações web (puro)', () => {
     expect(() => buildWebScript({ tipo: 'acao_web', acao_web: 'navegar', seletor: '', valor: '', caminho: '', destino: '', conteudo: '', comando: '', url: '', justificativa: '' })).toThrow();
   });
 });
+
+describe('repo: rewindToEvent (editar prompt e voltar no tempo)', () => {
+  it('descarta o evento alvo e os posteriores e recalcula cycleCount', async () => {
+    const { MeetingRepo } = await import('../src/core/meetings/repo');
+    const repo = new MeetingRepo(tmp(), {
+      limits: DEFAULT_LIMITS,
+      participants: () => [
+        { provider: 'claude', enabled: true, model: '', effort: '' },
+        { provider: 'codex', enabled: true, model: '', effort: '' },
+        { provider: 'gemini', enabled: true, model: '', effort: '' }
+      ]
+    });
+    const m = repo.create({ name: 'Teste', subject: '' });
+    repo.appendEvent(m.id, { id: 'c1', type: 'chair', cycle: 1, kind: 'pauta', text: 'Oi', at: '2026-01-01T00:00:00Z', attachments: [] });
+    repo.appendEvent(m.id, { id: 't1', type: 'turn', cycle: 1, stage: 1, round: 0, kind: 'chat', provider: 'claude', model: '', label: 'Participante A', role: 'Resposta', status: 'ok', error: '', raw: 'Olá!', structured: null, parseWarning: '', startedAt: '', durationMs: 100, sentFiles: [], imageNotice: '' });
+    repo.appendEvent(m.id, { id: 'c2', type: 'chair', cycle: 2, kind: 'pauta', text: 'Pergunta errada', at: '2026-01-01T00:01:00Z', attachments: [] });
+    repo.appendEvent(m.id, { id: 's2', type: 'stage', cycle: 2, stage: 1, round: 0, text: 'Etapa 1', at: '2026-01-01T00:01:01Z' });
+    repo.update(m.id, { cycleCount: 2, state: 'Concluída' });
+
+    const r = repo.rewindToEvent(m.id, 'c2');
+    expect(r.prevMode).toBe('debate');
+    expect(r.removed).toBe(2);
+    expect(repo.events(m.id).map((e) => e.id)).toEqual(['c1', 't1']);
+    expect(repo.get(m.id).cycleCount).toBe(1);
+    expect(repo.get(m.id).state).toBe('Concluída');
+
+    const r0 = repo.rewindToEvent(m.id, 'c1');
+    expect(r0.prevMode).toBe('rapido');
+    expect(repo.events(m.id)).toEqual([]);
+    expect(repo.get(m.id).cycleCount).toBe(0);
+    expect(repo.get(m.id).state).toBe('Rascunho');
+  });
+});

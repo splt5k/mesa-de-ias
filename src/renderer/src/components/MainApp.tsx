@@ -196,14 +196,12 @@ export function MainApp({ appState, onRefreshState }: { appState: AppState; onRe
                 const hasQuota = connected && q && (q.fiveHourPct !== undefined || q.weeklyPct !== undefined);
                 const qPct = q?.fiveHourPct ?? q?.weeklyPct ?? 0;
                 const qColor = qPct >= 40 ? 'bg-ok' : qPct >= 15 ? 'bg-warn' : 'bg-bad';
-                const tokPct = Math.min(100, Math.max(6, Math.round((u.tokens / 100_000) * 100)));
-                const tokColor = tokPct < 60 ? 'bg-brand' : tokPct < 85 ? 'bg-warn' : 'bg-bad';
                 const fmtK = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1).replace('.', ',')}k` : String(n));
                 const tip = !connected
                   ? `${pr.label}: ${pr.detail || 'Desconectado'} — clique para conectar`
                   : hasQuota
-                    ? `${pr.label} · 5h restante: ${q?.fiveHourPct ?? '—'}% · Semanal: ${q?.weeklyPct ?? '—'}%${u.tokens ? ` · Sessão: ${u.tokens.toLocaleString('pt-BR')} tok` : ''}`
-                    : `${pr.label}: Conectado${u.tokens ? ` · Sessão: ${u.tokens.toLocaleString('pt-BR')} tok (in ${u.input.toLocaleString('pt-BR')} / out ${u.output.toLocaleString('pt-BR')})${u.cost > 0 ? ` · ~$${u.cost.toFixed(4)}` : ''}` : ' · 0 tok nesta sessão'}`;
+                    ? `${pr.label} · Cota 5h restante: ${q?.fiveHourPct ?? '—'}% · Semanal: ${q?.weeklyPct ?? '—'}%${u.tokens ? ` · Sessão: ${u.tokens.toLocaleString('pt-BR')} tok` : ''}`
+                    : `${pr.label}: Conectado · Consumo nesta sessão: ${u.tokens.toLocaleString('pt-BR')} tok (entrada ${u.input.toLocaleString('pt-BR')} / saída ${u.output.toLocaleString('pt-BR')})${u.cost > 0 ? ` · ~$${u.cost.toFixed(4)}` : ''} — a CLI não informa % restante da assinatura`;
                 return (
                   <button
                     key={pr.id}
@@ -226,12 +224,7 @@ export function MainApp({ appState, onRefreshState }: { appState: AppState; onRe
                         <span className="font-mono text-[10px] text-ink-dim">{qPct}%</span>
                       </>
                     ) : (
-                      <>
-                        <span className="h-1.5 w-10 overflow-hidden rounded-full bg-bg-4">
-                          <span className={`block h-full rounded-full transition-all ${u.tokens > 0 ? tokColor : 'bg-ok/50'}`} style={{ width: `${u.tokens > 0 ? tokPct : 0}%` }} />
-                        </span>
-                        <span className="font-mono text-[10px] text-ink-dim">{u.tokens > 0 ? fmtK(u.tokens) : '0 tok'}</span>
-                      </>
+                      <span className="font-mono text-[10px] text-ink-dim">{u.tokens > 0 ? `${fmtK(u.tokens)} tok` : 'On'}</span>
                     )}
                   </button>
                 );

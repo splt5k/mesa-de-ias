@@ -5,7 +5,7 @@ type Plain = Exclude<keyof MesaApi, 'on' | 'pathForFile' | 'web'>;
 export const METHODS: Record<Plain, true> = {
   appState: true, setup: true, unlock: true, lock: true, updateProfile: true, resetLocalAccess: true, getSettings: true, saveSettings: true,
   openExternal: true, pickFiles: true, listProviders: true, testProvider: true, loginProvider: true, logoutProvider: true, prepareCli: true,
-  saveProviderPrefs: true, listMeetings: true, createMeeting: true, getMeeting: true, updateMeeting: true, deleteMeeting: true, startCycle: true,
+  saveProviderPrefs: true, listMeetings: true, createMeeting: true, getMeeting: true, updateMeeting: true, deleteMeeting: true, startCycle: true, editPrompt: true,
   pause: true, resume: true, stop: true, sendDirective: true, generateNarrative: true, addPaths: true, scanFolder: true, addFolderSelection: true,
   addPasted: true, setItemIncluded: true, removeItem: true, readItemText: true, updateItemText: true, getImageDataUrl: true, setWorkspace: true,
   listWorkspace: true, approveAction: true, rejectAction: true, rollbackAction: true, listActions: true, sshConnect: true, sshDisconnect: true,

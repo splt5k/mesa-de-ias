@@ -62,6 +62,8 @@ export interface MesaApi {
   // ---- execução do debate ----
   /** Inicia um novo ciclo (ou envia mensagem no modo rápido/debate). */
   startCycle(id: string, text: string, mode?: CycleMode): Promise<Result>;
+  /** Edita uma mensagem enviada, volta o histórico até ela e reenvia para as IAs. */
+  editPrompt(id: string, eventId: string, text: string, mode?: CycleMode): Promise<Result>;
   pause(id: string): Promise<Result>;
   resume(id: string): Promise<Result>;
   stop(id: string): Promise<Result>;

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, run as runApi } from '../lib/api';
 import { useNow } from '../lib/hooks';
 import { cycleDurationMs, fmtDuration, fmtTime, meetingStateTone, outcomeTone, STAGE_NAMES } from '../lib/format';
-import type { ChairEvent, MeetingDetail, MeetingEvent, ReportEvent, StageEvent } from '../lib/types';
+import type { ChairEvent, CycleMode, MeetingDetail, MeetingEvent, ReportEvent, StageEvent } from '../lib/types';
 import { Icon } from './Icon';
 import { Logo } from './Logo';
 import { Markdown } from './Markdown';
@@ -56,12 +56,105 @@ function Timeline({ detail }: { detail: MeetingDetail }) {
   );
 }
 
-function ChairCard({ ev }: { ev: ChairEvent }) {
+function ChairCard({
+  ev, canEdit, defaultMode, onEdit
+}: {
+  ev: ChairEvent;
+  canEdit: boolean;
+  defaultMode: CycleMode;
+  onEdit: (eventId: string, text: string, mode: CycleMode) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(ev.text);
+  const [mode, setMode] = useState<CycleMode>(defaultMode);
+  const [saving, setSaving] = useState(false);
+  const taRef = useRef<HTMLTextAreaElement>(null);
+
+  const openEdit = () => {
+    setDraft(ev.text);
+    setMode(defaultMode);
+    setEditing(true);
+    setTimeout(() => {
+      const el = taRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      }
+    }, 0);
+  };
+
+  const submit = async () => {
+    const clean = draft.trim();
+    if (!clean || saving) return;
+    setSaving(true);
+    await onEdit(ev.id, clean, mode);
+    setSaving(false);
+    setEditing(false);
+  };
+
+  if (editing) {
+    return (
+      <article className="ml-auto w-full max-w-[85%] rounded-xl border border-brand/60 bg-bg-2 px-3.5 py-2.5 shadow-lg shadow-black/30">
+        <header className="mb-1.5 flex items-center gap-2 text-[11px] text-ink-dim">
+          <span className="font-semibold text-brand">Editando mensagem</span>
+          <span className="text-ink-faint">· volta a conversa para este ponto e reenvia</span>
+        </header>
+        <textarea
+          ref={taRef}
+          rows={Math.min(10, Math.max(2, draft.split('\n').length + 1))}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') { e.preventDefault(); setEditing(false); }
+            else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void submit(); }
+          }}
+          className={`${inputCls} !bg-bg-1 text-xs leading-relaxed`}
+          placeholder="Edite seu prompt..."
+        />
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-md border border-line bg-bg-1 p-0.5 text-[11px]" role="group" aria-label="Modo de reenvio">
+            <button
+              type="button"
+              onClick={() => setMode('rapido')}
+              className={`rounded px-2 py-0.5 transition-colors ${mode === 'rapido' ? 'bg-brand text-white' : 'text-ink-dim hover:text-ink'}`}
+            >
+              Conversa
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('debate')}
+              className={`rounded px-2 py-0.5 transition-colors ${mode === 'debate' ? 'bg-brand text-white' : 'text-ink-dim hover:text-ink'}`}
+            >
+              Debate
+            </button>
+          </div>
+          <span className="ml-auto text-[10px] text-ink-faint">Ctrl+Enter reenvia · Esc cancela</span>
+          <Button size="sm" variant="ghost" disabled={saving} onClick={() => setEditing(false)}>Cancelar</Button>
+          <Button size="sm" variant="primary" disabled={saving || !draft.trim()} onClick={() => void submit()}>
+            <Icon name="send" size={11} /> {saving ? 'Reenviando...' : 'Reenviar'}
+          </Button>
+        </div>
+      </article>
+    );
+  }
+
   return (
-    <article className="ml-auto w-fit max-w-[85%] rounded-xl border border-brand/40 bg-brand/10 px-3.5 py-2.5">
+    <article className="group ml-auto w-fit max-w-[85%] rounded-xl border border-brand/40 bg-brand/10 px-3.5 py-2.5">
       <header className="mb-1 flex items-center gap-2 text-[11px] text-ink-dim">
         <span className="font-semibold text-brand">{ev.kind === 'diretriz' ? 'Diretriz' : 'Você'}</span>
-        <span className="ml-auto text-ink-faint">{fmtTime(ev.at)}</span>
+        <span className="ml-auto flex items-center gap-1.5 text-ink-faint">
+          {canEdit && ev.kind === 'pauta' && (
+            <button
+              type="button"
+              onClick={openEdit}
+              className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-ink-dim opacity-70 transition-opacity hover:bg-bg-3 hover:text-ink group-hover:opacity-100"
+              title="Editar prompt, voltar a conversa para este ponto e reenviar"
+            >
+              <Icon name="edit" size={11} /> Editar
+            </button>
+          )}
+          <span>{fmtTime(ev.at)}</span>
+        </span>
       </header>
       <Markdown text={ev.text} />
       {ev.attachments.length > 0 && (
@@ -91,8 +184,8 @@ function ReportCard({ ev, onOpen }: { ev: ReportEvent; onOpen: () => void }) {
       </div>
       {r.alertas.length > 0 && <p className="mt-2 text-xs text-warn">{r.alertas[0]}{r.alertas.length > 1 && ` (+${r.alertas.length - 1})`}</p>}
       {ev.narrative && (
-        <div className="mt-3 rounded-md border border-line bg-bg-1 px-3 py-2">
-          <p className="mb-1 text-[11px] text-ink-faint">Síntese narrativa gerada por {ev.narrative.by} — confira o quadro auditável</p>
+        <div className="mt-3 rounded-md border border-brand/40 bg-bg-1 px-3 py-2.5">
+          <p className="mb-1.5 text-[11px] font-semibold text-brand">Veredito Final · consolidado por {ev.narrative.by}</p>
           <Markdown text={ev.narrative.text} />
         </div>
       )}
@@ -231,7 +324,20 @@ export function Room({ detail, onOpenSummary }: { detail: MeetingDetail; onOpenS
           {shown.map((e) => {
             switch (e.type) {
               case 'turn': return <TurnCard key={e.id} turn={e} />;
-              case 'chair': return <ChairCard key={e.id} ev={e} />;
+              case 'chair': {
+                const cycleWasDebate = events.some((x) => x.cycle === e.cycle && (x.type === 'stage' || x.type === 'report'));
+                return (
+                  <ChairCard
+                    key={e.id}
+                    ev={e}
+                    canEdit={!run.running}
+                    defaultMode={cycleWasDebate ? 'debate' : 'rapido'}
+                    onEdit={async (eventId, text, mode) => {
+                      await runApi(api().editPrompt(meeting.id, eventId, text, mode));
+                    }}
+                  />
+                );
+              }
               case 'stage': return <StageHeader key={e.id} ev={e} />;
               case 'report': return <ReportCard key={e.id} ev={e} onOpen={onOpenSummary} />;
             }

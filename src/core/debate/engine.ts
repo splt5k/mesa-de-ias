@@ -26,6 +26,8 @@ export interface EngineDeps {
   resourcesDigest(): Promise<string>;
   actionsDigest(): string;
   historyDigest?(): string;
+  /** gera automaticamente o Veredito Final consolidado na Etapa 6 */
+  autoVerdict?: boolean;
   notify?(title: string, body: string): void;
   now?(): number;
   /** intervalo de atualização do cronômetro (ms); 0 desliga (testes) */
@@ -199,8 +201,11 @@ export class DebateRun {
         await this.step(4, 1, 'advogado', alive, pauta);
         rounds = 1;
       } else if (alive.length < 2) {
-        cause = 'falha';
-        causeDetail = 'Menos de 2 participantes concluíram a análise; debate impossível. Resultados parciais preservados.';
+        this.stageEvent(4, 1, 'Etapa 4 — Autocrítica (demais participantes atingiram limite ou falharam)');
+        await this.step(4, 1, 'advogado', alive, pauta);
+        rounds = 1;
+        cause = 'completo';
+        causeDetail = 'Concluído com o participante restante após falha/limite dos demais.';
       } else {
         const max = this.d.meeting().limits.maxReplyRounds;
         let streak = 0;
@@ -211,15 +216,30 @@ export class DebateRun {
           this.stageEvent(3, r);
           const deb = await this.step(3, r, 'debate', alive, pauta);
           alive = alive.filter((p) => this.turns.some((t) => t.stage === 3 && t.round === r && t.provider === p.provider && t.status === 'ok'));
-          if (alive.length < 2) {
+          if (alive.length === 0) {
             cause = 'falha';
-            causeDetail = `Menos de 2 participantes na rodada ${r}; debate encerrado. Resultados parciais preservados.`;
+            causeDetail = `Todos os participantes falharam ou atingiram limite na rodada ${r}.`;
+            break;
+          }
+          if (alive.length < 2) {
+            cause = 'completo';
+            causeDetail = `Participante(s) removido(s) por limite/erro na rodada ${r}; concluindo revisão com o restante.`;
             break;
           }
           // Etapa 4 — Advogado do Diabo rotativo (por ciclo e rodada)
           const devil = alive[(this.cycle - 1 + r - 1) % alive.length];
           this.stageEvent(4, r, `${STAGE_NAME[4]} — rodada ${r}: ${devil.label}`);
           const dv = await this.step(4, r, 'advogado', [devil], pauta);
+          if (dv.length && dv.every((t) => t.status !== 'ok')) {
+            alive = alive.filter((p) => p.provider !== devil.provider);
+            if (alive.length < 2) {
+              cause = alive.length ? 'completo' : 'falha';
+              causeDetail = alive.length
+                ? `${PROVIDER_LABEL[devil.provider]} atingiu limite/erro na rodada ${r} e saiu; concluindo revisão com o restante.`
+                : `Todos os participantes falharam ou atingiram limite na rodada ${r}.`;
+              break;
+            }
+          }
           const prog = evaluateRound([...deb, ...dv], prevDebate, this.seenRisks);
           prevDebate = deb;
           streak = prog.progress ? 0 : streak + 1;
@@ -253,12 +273,34 @@ export class DebateRun {
     } finally {
       if (tick) clearInterval(tick);
     }
-    // Etapa 6 — conclusão (determinística)
+    // Etapa 6 — conclusão (determinística + veredito executivo automático)
     this.flushBlind();
     this.stageEvent(6, 0);
     const meeting = this.d.meeting();
     const report = buildReport({ meeting, cycle: this.cycle, turns: this.turns, cause, causeDetail, rounds, individualMode: individual });
-    const ev: ReportEvent = { id: randomUUID(), type: 'report', cycle: this.cycle, at: new Date(this.now()).toISOString(), report, narrative: null };
+    let narrative: ReportEvent['narrative'] = null;
+    if (this.d.autoVerdict && cause !== 'manual') {
+      const okProviders = new Set(this.turns.filter((t) => t.status === 'ok').map((t) => t.provider));
+      const candidates = activeSorted(meeting.participants).filter((p) => okProviders.has(p.provider));
+      const chosen = candidates.find((p) => p.provider === meeting.reporter) ?? candidates[0];
+      if (chosen) {
+        try {
+          this.setState(chosen.provider, 'Analisando', 'Revisor');
+          narrative = await generateNarrative(
+            (p, req) => this.d.invoke(p, req),
+            chosen.provider,
+            chosen.model,
+            report,
+            Math.min(120_000, meeting.limits.perReplyTimeoutSec * 1000),
+            pauta
+          );
+          this.setState(chosen.provider, 'Respondido', 'Revisor');
+        } catch {
+          this.setState(chosen.provider, 'Respondido', 'Revisor');
+        }
+      }
+    }
+    const ev: ReportEvent = { id: randomUUID(), type: 'report', cycle: this.cycle, at: new Date(this.now()).toISOString(), report, narrative };
     this.persist(ev);
     const hasFail = this.turns.some((t) => t.status === 'erro' || t.status === 'timeout');
     this.d.setMeeting({ state: stateForOutcome(report.outcome, hasFail), closeReason: causeDetail });
@@ -448,7 +490,10 @@ export class DebateRun {
     const vis = this.visibleFor(kind, p, round, individual);
     const prompt = buildPrompt({
       kind, label: p.label, letter: letterOf(p.label), allLabels: activeSorted(m.participants).map((x) => x.label), cycle: this.cycle, round, pauta, directives,
-      contextText: ctx.text, contextNotes: ctx.notes, others: vis.others, own: vis.own, actions: withActions, resourcesDigest: await this.d.resourcesDigest(), actionsDigest: this.d.actionsDigest(), individual
+      contextText: ctx.text, contextNotes: ctx.notes, others: vis.others, own: vis.own, actions: withActions,
+      resourcesDigest: await this.d.resourcesDigest(), actionsDigest: this.d.actionsDigest(),
+      history: this.d.historyDigest?.() ?? '',
+      individual
     });
     const schema = schemaFor(kind, withActions);
     const started = this.now();
@@ -492,9 +537,9 @@ export class DebateRun {
 /** Síntese narrativa opcional: rotulada, nunca altera os registros originais. */
 export async function generateNarrative(
   invoke: (provider: ProviderId, req: InvokeRequest) => Promise<InvokeResult>,
-  provider: ProviderId, model: string, report: AuditReport, timeoutMs: number
+  provider: ProviderId, model: string, report: AuditReport, timeoutMs: number, pauta = ''
 ): Promise<{ by: string; text: string }> {
-  const r = await invoke(provider, { prompt: narrativePrompt(JSON.stringify(report)), model, effort: '', images: [], timeoutMs });
+  const r = await invoke(provider, { prompt: narrativePrompt(JSON.stringify(report), pauta), model, effort: '', images: [], timeoutMs });
   if (!r.ok) throw new Error(r.error ?? 'Falha ao gerar a síntese narrativa');
   return { by: `${PROVIDER_LABEL[provider]}${model ? ` / ${model}` : ''}`, text: r.text.trim() };
 }
