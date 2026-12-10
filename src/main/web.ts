@@ -125,8 +125,8 @@ export class WebManager implements WebBridge {
   async runAction(a: AcaoProposta): Promise<string> {
     if (a.acao_web === 'navegar') {
       const url = validateWebUrl(a.url);
-      if (!this.cur()) this.newTab(url);
-      else await this.cur()!.view.webContents.loadURL(url);
+      if (!this.cur()) this.newTab();
+      await this.cur()!.view.webContents.loadURL(url);
       return `Navegou para ${url}`;
     }
     const t = this.cur();

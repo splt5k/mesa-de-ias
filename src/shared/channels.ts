@@ -9,7 +9,7 @@ export const METHODS: Record<Plain, true> = {
   pause: true, resume: true, stop: true, sendDirective: true, generateNarrative: true, addPaths: true, scanFolder: true, addFolderSelection: true,
   addPasted: true, setItemIncluded: true, removeItem: true, readItemText: true, updateItemText: true, getImageDataUrl: true, setWorkspace: true,
   listWorkspace: true, approveAction: true, rejectAction: true, rollbackAction: true, listActions: true, sshConnect: true, sshDisconnect: true,
-  sshInput: true, sshStatus: true, sshBuffer: true, exportReport: true, reportMarkdown: true
+  sshInput: true, sshStatus: true, sshBuffer: true, exportReport: true, exportPdf: true, reportMarkdown: true
 };
 export const WEB_METHODS: Record<keyof MesaApi['web'], true> = {
   open: true, newTab: true, closeTab: true, activate: true, navigate: true, back: true, forward: true, reload: true, setBounds: true,

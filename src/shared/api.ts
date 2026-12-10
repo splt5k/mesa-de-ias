@@ -113,6 +113,7 @@ export interface MesaApi {
 
   // ---- exportação ----
   exportReport(id: string, cycle: number, format: 'md' | 'json'): Promise<Result<string>>;
+  exportPdf(id: string): Promise<Result<string>>;
   reportMarkdown(id: string, cycle: number): Promise<string>;
 
   // ---- eventos ----

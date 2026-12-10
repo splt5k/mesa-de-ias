@@ -28,6 +28,20 @@ export interface ProviderPrefs {
   models: string[]; // catálogo configurável
 }
 
+export interface ProviderQuota {
+  fiveHourPct?: number;
+  weeklyPct?: number;
+  label?: string;
+  updatedAt?: string;
+}
+
+export interface TurnUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  costUsd?: number;
+}
+
 export interface ProviderInfo {
   id: ProviderId;
   label: string;
@@ -40,6 +54,7 @@ export interface ProviderInfo {
   capabilities: ProviderCapabilities;
   prefs: ProviderPrefs;
   sessionPortability: string;
+  quota?: ProviderQuota;
 }
 
 export type MeetingState =
@@ -103,6 +118,7 @@ export interface MeetingSummary {
   pinned: boolean;
   archived: boolean;
   updatedAt: string;
+  workspaceRoot: string;
 }
 
 // ---------- Contexto ----------
@@ -220,6 +236,7 @@ export interface Turn {
   durationMs: number;
   sentFiles: SentFile[];
   imageNotice: string;
+  usage?: TurnUsage;
 }
 
 export interface ChairEvent {
@@ -383,6 +400,7 @@ export interface NewMeetingInput {
   name: string;
   subject: string;
   copyFrom?: string;
+  workspaceRoot?: string;
 }
 
 export const DEFAULT_LIMITS: MeetingLimits = {

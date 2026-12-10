@@ -160,14 +160,20 @@ export const TurnCard = memo(function TurnCard({ turn }: { turn: Turn }) {
   };
 
   return (
-    <article className={`rounded-lg border bg-bg-2 ${devil ? 'border-devil/50' : failed ? 'border-bad/50' : 'border-line'}`}>
+    <article className={`rounded-2xl border bg-bg-2 ${devil ? 'border-devil/50' : failed ? 'border-bad/50' : 'border-line'}`}>
       <header className="flex items-center gap-2 border-b border-line/70 px-3 py-1.5">
         <ProviderBadge provider={turn.provider} />
         {!isChat && devil && <Badge tone={roleTone(turn.role)}>{turn.role}</Badge>}
         {!isChat && !devil && <span className="text-[11px] text-ink-faint">{turn.role}</span>}
         {failed && <Badge tone="bad">{turn.status === 'timeout' ? 'Tempo esgotado' : turn.status === 'cancelado' ? 'Cancelado' : 'Erro'}</Badge>}
         <span className="ml-auto flex items-center gap-2">
-          <span className="text-[11px] text-ink-faint">{fmtDuration(turn.durationMs)}</span>
+          <span
+            className="text-[11px] text-ink-faint"
+            title={turn.usage?.totalTokens ? `Entrada: ${(turn.usage.inputTokens ?? 0).toLocaleString('pt-BR')} · Saída: ${(turn.usage.outputTokens ?? 0).toLocaleString('pt-BR')}` : undefined}
+          >
+            {fmtDuration(turn.durationMs)}
+            {turn.usage?.totalTokens ? ` · ${turn.usage.totalTokens >= 1000 ? `${(turn.usage.totalTokens / 1000).toFixed(1).replace('.', ',')}k` : turn.usage.totalTokens} tok` : ''}
+          </span>
           <IconButton icon="copy" label="Copiar" onClick={copy} />
         </span>
       </header>

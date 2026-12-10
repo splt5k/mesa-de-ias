@@ -38,7 +38,7 @@ export function resolveInside(root: string, p: string): string {
 export function listWorkspace(root: string, max = 300): string[] {
   if (!root || !existsSync(root)) return [];
   const out: string[] = [];
-  const SKIP = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'bin', 'obj', '__pycache__', '.venv']);
+  const SKIP = new Set(['.git', 'node_modules', 'dist', 'build', 'out', 'release', 'data', '.session-runtime', '.sandbox', '.next', 'bin', 'obj', '__pycache__', '.venv']);
   const walk = (dir: string, depth: number) => {
     if (out.length >= max || depth > 6) return;
     let ents: import('node:fs').Dirent[];

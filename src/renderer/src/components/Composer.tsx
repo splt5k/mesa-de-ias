@@ -97,6 +97,17 @@ export function Composer({ meeting, run: runState, sendOnEnter, online }: Props)
     await addPaths(await safe(api().pickFiles(kind), []));
   };
 
+  const pickProject = async (): Promise<void> => {
+    const folders = await safe(api().pickFiles('pasta'), []);
+    if (folders[0]) await run(api().setWorkspace(meeting.id, folders[0]), 'Projeto vinculado.');
+  };
+
+  const clearProject = async (): Promise<void> => {
+    await run(api().setWorkspace(meeting.id, ''), 'Projeto desvinculado.');
+  };
+
+  const projectName = meeting.workspaceRoot ? meeting.workspaceRoot.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || meeting.workspaceRoot : '';
+
   const canStart = !active;
   const label = active ? 'Enviar diretriz' : mode === 'rapido' ? 'Enviar' : 'Iniciar debate';
 
@@ -119,14 +130,14 @@ export function Composer({ meeting, run: runState, sendOnEnter, online }: Props)
   };
 
   return (
-    <div className="border-t border-line bg-bg-1 px-4 py-3">
-      <div className="mx-auto w-full max-w-[860px]">
+    <div className="bg-bg-0 px-4 pb-4 pt-2">
+      <div className="mx-auto w-full max-w-[820px]">
         {staged.length > 0 && (
           <div className="mb-2 flex flex-wrap items-center gap-2">
             {staged.map((s) => s.kind === 'imagem' ? (
               <ImageThumb key={s.id} meetingId={meeting.id} item={s} size={52} onRemove={() => void unstage(s)} />
             ) : (
-              <div key={s.id} className="flex items-center gap-2 rounded-md border border-line bg-bg-2 py-1 pl-2 pr-1 text-xs">
+              <div key={s.id} className="flex items-center gap-2 rounded-xl border border-line bg-bg-2 py-1 pl-2.5 pr-1 text-xs">
                 <Icon name="text" size={13} className="text-ink-dim" />
                 <span>Texto colado • {fmtNum(s.chars)} chars / {fmtNum(s.lines)} linhas</span>
                 <IconButton icon="eye" label="Ver / editar" size={13} onClick={() => setViewing(s)} />
@@ -135,29 +146,47 @@ export function Composer({ meeting, run: runState, sendOnEnter, online }: Props)
             ))}
           </div>
         )}
-        <div className="rounded-lg border border-line bg-bg-2 focus-within:border-brand">
+
+        <div className="mx-2 flex items-center gap-2 rounded-t-2xl border border-b-0 border-line/80 bg-bg-1/90 px-3 py-1.5 text-xs text-ink-dim">
+          <button
+            type="button"
+            onClick={() => void pickProject()}
+            className="flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 transition-colors hover:bg-bg-3 hover:text-ink"
+            title={meeting.workspaceRoot || 'Vincular esta conversa a uma pasta de projeto'}
+          >
+            <Icon name="folder" size={13} className={projectName ? 'text-brand' : 'text-ink-faint'} />
+            <span className={projectName ? 'font-medium text-ink' : ''}>{projectName || 'Escolher projeto'}</span>
+          </button>
+          {projectName && (
+            <button type="button" onClick={() => void clearProject()} className="rounded p-0.5 text-ink-faint hover:bg-bg-3 hover:text-ink" title="Remover pasta do projeto">
+              <Icon name="x" size={11} />
+            </button>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-line bg-bg-2 shadow-lg shadow-black/20 focus-within:border-brand">
           <textarea
             ref={area} value={text} rows={1} onChange={(e) => setText(e.target.value)} onPaste={onPaste} onKeyDown={onKey}
             aria-label="Mensagem para a mesa"
-            placeholder={active ? 'Diretriz para a mesa...' : mode === 'rapido' ? 'Escreva sua mensagem (cada IA responde 1 vez)...' : 'Descreva o problema para as IAs debaterem em rodadas...'}
-            className="block max-h-[220px] w-full resize-none overflow-y-auto bg-transparent px-3 py-2.5 text-sm leading-relaxed placeholder:text-ink-faint focus:outline-none"
+            placeholder={active ? 'Diretriz para a mesa...' : mode === 'rapido' ? 'Peça qualquer coisa...' : 'Descreva o problema para as IAs debaterem...'}
+            className="block max-h-[220px] w-full resize-none overflow-y-auto bg-transparent px-4 py-3 text-sm leading-relaxed placeholder:text-ink-faint focus:outline-none"
           />
-          <div className="flex flex-wrap items-center gap-1 border-t border-line px-2 py-1.5">
+          <div className="flex flex-wrap items-center gap-1 px-2.5 pb-2 pt-1">
             <IconButton icon="image" label="Anexar imagem" onClick={() => void pick('imagens')} />
             <IconButton icon="paperclip" label="Anexar arquivo(s)" onClick={() => void pick('arquivos')} />
-            <IconButton icon="folder" label="Adicionar pasta" onClick={() => void pick('pasta')} />
+            <IconButton icon="folder" label="Adicionar pasta ao contexto" onClick={() => void pick('pasta')} />
             {!active && (
-              <div className="ml-1 inline-flex rounded-md border border-line bg-bg-1 p-0.5 text-xs" role="group" aria-label="Modo de envio">
+              <div className="ml-1 inline-flex rounded-full border border-line bg-bg-1 p-0.5 text-xs" role="group" aria-label="Modo de envio">
                 <button
                   type="button"
                   onClick={() => setMode('rapido')}
-                  className={`rounded px-2 py-0.5 transition-colors ${mode === 'rapido' ? 'bg-brand text-white' : 'text-ink-dim hover:text-ink'}`}
-                  title="Cada IA responde 1 vez direto ao ponto (economiza tokens)"
+                  className={`rounded-full px-2.5 py-0.5 transition-colors ${mode === 'rapido' ? 'bg-brand text-white' : 'text-ink-dim hover:text-ink'}`}
+                  title="As IAs respondem em fila (1 turno cada, economiza tokens)"
                 >Conversa</button>
                 <button
                   type="button"
                   onClick={() => setMode('debate')}
-                  className={`rounded px-2 py-0.5 transition-colors ${mode === 'debate' ? 'bg-brand text-white' : 'text-ink-dim hover:text-ink'}`}
+                  className={`rounded-full px-2.5 py-0.5 transition-colors ${mode === 'debate' ? 'bg-brand text-white' : 'text-ink-dim hover:text-ink'}`}
                   title="Debate completo em rodadas com Advogado do Diabo e relatório"
                 >Debate</button>
               </div>
@@ -165,10 +194,10 @@ export function Composer({ meeting, run: runState, sendOnEnter, online }: Props)
             <span className="ml-auto flex flex-wrap items-center gap-2">
               {runState.running && <span className="flex items-center gap-1.5 text-xs text-brand"><span className="dot-live h-1.5 w-1.5 rounded-full bg-brand" />Respondendo</span>}
               {runState.paused && <span className="text-xs text-warn">Pausado</span>}
-              {runState.running && <Button size="sm" icon="pause" onClick={() => void run(api().pause(meeting.id))}>Pausar</Button>}
-              {runState.paused && <Button size="sm" icon="play" onClick={() => void run(api().resume(meeting.id))}>Retomar</Button>}
-              {active && <Button size="sm" variant="danger" icon="stop" onClick={() => void run(api().stop(meeting.id))}>Parar</Button>}
-              <Button variant="primary" size="sm" icon={canStart && mode === 'debate' ? 'play' : 'send'} busy={busy} disabled={!online} title={online ? undefined : 'Offline — modo leitura'} onClick={() => void submit()}>{label}</Button>
+              {runState.running && <Button size="sm" icon="pause" className="!rounded-full" onClick={() => void run(api().pause(meeting.id))}>Pausar</Button>}
+              {runState.paused && <Button size="sm" icon="play" className="!rounded-full" onClick={() => void run(api().resume(meeting.id))}>Retomar</Button>}
+              {active && <Button size="sm" variant="danger" icon="stop" className="!rounded-full" onClick={() => void run(api().stop(meeting.id))}>Parar</Button>}
+              <Button variant="primary" size="sm" icon={canStart && mode === 'debate' ? 'play' : 'send'} className="!rounded-full !px-3.5" busy={busy} disabled={!online} title={online ? undefined : 'Offline — modo leitura'} onClick={() => void submit()}>{label}</Button>
             </span>
           </div>
         </div>

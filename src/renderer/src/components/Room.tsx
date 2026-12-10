@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { api, run as runApi } from '../lib/api';
 import { useNow } from '../lib/hooks';
 import { cycleDurationMs, fmtDuration, fmtTime, meetingStateTone, outcomeTone, STAGE_NAMES } from '../lib/format';
 import type { ChairEvent, MeetingDetail, MeetingEvent, ReportEvent, StageEvent } from '../lib/types';
 import { Icon } from './Icon';
+import { Logo } from './Logo';
 import { Markdown } from './Markdown';
 import { TurnCard } from './TurnCard';
 import { Badge, Button, inputCls } from './ui';
@@ -114,6 +116,7 @@ export function Room({ detail, onOpenSummary }: { detail: MeetingDetail; onOpenS
   const { meeting, events, run } = detail;
   const [filters, setFilters] = useState<Filters>(NO_FILTER);
   const [showFilters, setShowFilters] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -158,13 +161,30 @@ export function Room({ detail, onOpenSummary }: { detail: MeetingDetail; onOpenS
                 {hasDebate ? `Ciclo ${cycle}` : ''}{run.running && run.round > 0 ? ` · Rodada ${run.round}` : ''}{duration > 0 ? `${hasDebate ? ' · ' : ''}${fmtDuration(duration)}` : ''}
               </span>
             )}
-            <button
-              type="button"
-              onClick={() => setShowFilters((v) => !v)}
-              className={`ml-auto flex items-center gap-1 rounded px-2 py-0.5 text-xs ${showFilters || filtering ? 'bg-bg-3 text-ink' : 'text-ink-dim hover:text-ink'}`}
-            >
-              <Icon name="search" size={12} /> {filtering ? 'Filtros ativos' : 'Filtrar'}
-            </button>
+            <span className="ml-auto flex items-center gap-1.5">
+              {events.length > 0 && (
+                <button
+                  type="button"
+                  disabled={exporting}
+                  onClick={() => void (async () => {
+                    setExporting(true);
+                    await runApi(api().exportPdf(meeting.id), 'PDF exportado com sucesso!');
+                    setExporting(false);
+                  })()}
+                  className="flex items-center gap-1 rounded px-2 py-0.5 text-xs text-ink-dim hover:bg-bg-3 hover:text-ink disabled:opacity-50"
+                  title="Exportar toda a conversa em PDF formatado"
+                >
+                  <Icon name="download" size={12} /> {exporting ? 'Gerando PDF...' : 'Exportar PDF'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowFilters((v) => !v)}
+                className={`flex items-center gap-1 rounded px-2 py-0.5 text-xs ${showFilters || filtering ? 'bg-bg-3 text-ink' : 'text-ink-dim hover:text-ink'}`}
+              >
+                <Icon name="search" size={12} /> {filtering ? 'Filtros ativos' : 'Filtrar'}
+              </button>
+            </span>
           </div>
           {meeting.subject && <p className="mt-0.5 line-clamp-1 text-xs text-ink-dim">{meeting.subject}</p>}
           {hasDebate && <div className="mt-2"><Timeline detail={detail} /></div>}
@@ -198,8 +218,14 @@ export function Room({ detail, onOpenSummary }: { detail: MeetingDetail; onOpenS
       <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-4">
         <div className="mx-auto flex w-full max-w-[860px] flex-col gap-3">
           {shown.length === 0 && (
-            <div className="py-16 text-center text-sm text-ink-faint">
-              {filtering ? 'Nenhuma mensagem corresponde aos filtros.' : 'Envie uma mensagem abaixo (modo Conversa para resposta direta ou Debate para análise em rodadas).'}
+            <div className="flex flex-col items-center justify-center py-24 text-center">
+              <div className="mb-3 rounded-2xl border border-line bg-bg-1 p-3"><Logo size={32} /></div>
+              <h2 className="text-xl font-semibold tracking-tight text-ink">
+                {filtering ? 'Nenhuma mensagem encontrada' : 'O que vamos analisar?'}
+              </h2>
+              <p className="mt-1.5 max-w-sm text-xs text-ink-dim">
+                {filtering ? 'Ajuste os filtros acima para ver outras mensagens.' : 'Escolha um projeto abaixo ou envie sua mensagem no modo Conversa ou Debate.'}
+              </p>
             </div>
           )}
           {shown.map((e) => {

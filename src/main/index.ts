@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Notification, screen, shell } from 'electron';
-import { join } from 'node:path';
-import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { existsSync, writeFileSync } from 'node:fs';
 import { resolvePortablePaths } from '../core/storage/paths';
 import { MesaCore } from './services';
 import { WebManager } from './web';
@@ -8,7 +8,7 @@ import { METHODS, WEB_METHODS } from '../shared/channels';
 import type { MesaEvents } from '../shared/api';
 
 // ---- diretórios portable: tudo ao lado do .exe (nunca em %TEMP%); userData dentro do pendrive
-const paths = resolvePortablePaths({ devRoot: process.cwd() });
+const paths = resolvePortablePaths({ devRoot: app.isPackaged ? dirname(process.execPath) : process.cwd() });
 app.setPath('userData', paths.appStateDir);
 app.setPath('sessionData', join(paths.appStateDir, 'session'));
 app.setPath('logs', join(paths.appStateDir, 'logs'));
@@ -35,6 +35,24 @@ const core = new MesaCore(paths, { nodeExec: process.execPath, nodeIsElectron: t
   saveDialog: async (name, ext) => {
     const r = await dialog.showSaveDialog(win!, { defaultPath: name, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
     return r.canceled ? null : r.filePath ?? null;
+  },
+  exportPdfHtml: async (file, html) => {
+    const pdfWin = new BrowserWindow({
+      show: false, width: 900, height: 1200,
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
+    });
+    try {
+      await pdfWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      const data = await pdfWin.webContents.printToPDF({
+        printBackground: true,
+        pageSize: 'A4',
+        margins: { top: 0.5, bottom: 0.5, left: 0.5, right: 0.5 }
+      });
+      writeFileSync(file, data);
+      void shell.openPath(file);
+    } finally {
+      if (!pdfWin.isDestroyed()) pdfWin.destroy();
+    }
   }
 });
 
@@ -101,7 +119,7 @@ function clampBounds(b: { width: number; height: number; x?: number; y?: number 
 function createWindow() {
   const saved = core.getSettings().window;
   win = new BrowserWindow({
-    ...clampBounds(saved), minWidth: 860, minHeight: 600, backgroundColor: '#0d1117', title: 'Mesa de IAs', icon: iconPath, show: false, autoHideMenuBar: true,
+    ...clampBounds(saved), minWidth: 860, minHeight: 600, backgroundColor: '#0d1117', title: 'Mesa de IAs', icon: iconPath, show: true, autoHideMenuBar: true,
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
   });
   win.removeMenu();

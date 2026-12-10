@@ -3,7 +3,7 @@ import { api, errMsg, run } from '../lib/api';
 import { useLayoutMode, useMesaEvent, useOnline, useStoredState } from '../lib/hooks';
 import { useMeetingDetail } from '../lib/meeting';
 import { toast } from '../lib/toast';
-import type { AppSettings, AppState, MeetingSummary, ProviderInfo } from '../lib/types';
+import type { AppSettings, AppState, MeetingSummary, ProviderId, ProviderInfo } from '../lib/types';
 import type { DockTab } from './Dock';
 import { Drawer } from './Drawer';
 import { Icon } from './Icon';
@@ -21,6 +21,11 @@ export function MainApp({ appState, onRefreshState }: { appState: AppState; onRe
   const online = useOnline();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
+  const [sessionUsage, setSessionUsage] = useState<Record<ProviderId, { tokens: number; input: number; output: number; cost: number }>>({
+    claude: { tokens: 0, input: 0, output: 0, cost: 0 },
+    codex: { tokens: 0, input: 0, output: 0, cost: 0 },
+    gemini: { tokens: 0, input: 0, output: 0, cost: 0 }
+  });
   const [meetings, setMeetings] = useState<MeetingSummary[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [selectedId, setSelectedId] = useStoredState<string | null>('mesa.selected', null);
@@ -62,7 +67,27 @@ export function MainApp({ appState, onRefreshState }: { appState: AppState; onRe
   const lastRunning = useRef('');
   useMesaEvent('meeting:run', (r) => {
     const k = `${r.meetingId}:${r.running}:${r.paused}`;
-    if (k !== lastRunning.current) { lastRunning.current = k; scheduleList(); }
+    if (k !== lastRunning.current) {
+      const wasRunning = lastRunning.current.includes(':true:');
+      lastRunning.current = k;
+      scheduleList();
+      if (wasRunning && !r.running) void reloadProviders();
+    }
+  });
+  useMesaEvent('meeting:event', ({ event }) => {
+    if (event.type === 'turn' && event.usage && (event.usage.totalTokens || event.usage.costUsd)) {
+      const p = event.provider;
+      const u = event.usage;
+      setSessionUsage((prev) => ({
+        ...prev,
+        [p]: {
+          tokens: prev[p].tokens + (u.totalTokens ?? 0),
+          input: prev[p].input + (u.inputTokens ?? 0),
+          output: prev[p].output + (u.outputTokens ?? 0),
+          cost: prev[p].cost + (u.costUsd ?? 0)
+        }
+      }));
+    }
   });
 
   // seleciona uma reunião válida
@@ -101,7 +126,22 @@ export function MainApp({ appState, onRefreshState }: { appState: AppState; onRe
     setLeftDrawer(false);
     if (r === 'main') void reloadProviders();
   };
-  const select = (id: string): void => { setSelectedId(id); setRoute('main'); setLeftDrawer(false); };
+  const anyConnected = providers.some((p) => p.state === 'conectado');
+  const providersLoaded = providers.length > 0;
+  useEffect(() => {
+    if (providersLoaded && !anyConnected && route === 'main') setRoute('connections');
+  }, [providersLoaded, anyConnected, route]);
+
+  const select = (id: string): void => {
+    if (providersLoaded && !anyConnected) {
+      toast.info('Conecte pelo menos uma IA para abrir o chat.');
+      setRoute('connections');
+      return;
+    }
+    setSelectedId(id);
+    setRoute('main');
+    setLeftDrawer(false);
+  };
 
   const openLeftThen = (fn: () => void): void => {
     if (mode === 'narrow') { setLeftDrawer(true); setTimeout(fn, 60); }
@@ -146,6 +186,58 @@ export function MainApp({ appState, onRefreshState }: { appState: AppState; onRe
         <div className="flex items-center gap-1 border-b border-line bg-bg-1 px-2 py-1">
           <IconButton icon={mode === 'narrow' ? 'menu' : 'panelLeft'} label={mode === 'narrow' ? 'Abrir reuniões' : leftInline ? 'Recolher barra lateral' : 'Mostrar barra lateral'} active={leftInline || leftDrawer} onClick={toggleLeft} />
           <span className="min-w-0 flex-1 truncate px-2 text-sm font-medium">{title}</span>
+          {providers.length > 0 && (
+            <div className="mr-1 hidden items-center gap-1.5 md:flex" aria-label="Status e uso das IAs">
+              {providers.map((pr) => {
+                const connected = pr.state === 'conectado';
+                const u = sessionUsage[pr.id];
+                const shortName = pr.id === 'claude' ? 'Claude' : pr.id === 'codex' ? 'Codex' : 'Gemini';
+                const q = pr.quota;
+                const hasQuota = connected && q && (q.fiveHourPct !== undefined || q.weeklyPct !== undefined);
+                const qPct = q?.fiveHourPct ?? q?.weeklyPct ?? 0;
+                const qColor = qPct >= 40 ? 'bg-ok' : qPct >= 15 ? 'bg-warn' : 'bg-bad';
+                const tokPct = Math.min(100, Math.max(6, Math.round((u.tokens / 100_000) * 100)));
+                const tokColor = tokPct < 60 ? 'bg-brand' : tokPct < 85 ? 'bg-warn' : 'bg-bad';
+                const fmtK = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1).replace('.', ',')}k` : String(n));
+                const tip = !connected
+                  ? `${pr.label}: ${pr.detail || 'Desconectado'} — clique para conectar`
+                  : hasQuota
+                    ? `${pr.label} · 5h restante: ${q?.fiveHourPct ?? '—'}% · Semanal: ${q?.weeklyPct ?? '—'}%${u.tokens ? ` · Sessão: ${u.tokens.toLocaleString('pt-BR')} tok` : ''}`
+                    : `${pr.label}: Conectado${u.tokens ? ` · Sessão: ${u.tokens.toLocaleString('pt-BR')} tok (in ${u.input.toLocaleString('pt-BR')} / out ${u.output.toLocaleString('pt-BR')})${u.cost > 0 ? ` · ~$${u.cost.toFixed(4)}` : ''}` : ' · 0 tok nesta sessão'}`;
+                return (
+                  <button
+                    key={pr.id}
+                    type="button"
+                    onClick={() => goRoute('connections')}
+                    title={tip}
+                    className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
+                      connected ? 'border-line bg-bg-2 text-ink hover:border-brand/60' : 'border-bad/40 bg-bad/10 text-bad hover:bg-bad/20'
+                    }`}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-ok' : 'bg-bad'}`} />
+                    <span className="font-medium">{shortName}</span>
+                    {!connected ? (
+                      <span className="font-mono text-[10px] opacity-90">Off</span>
+                    ) : hasQuota ? (
+                      <>
+                        <span className="h-1.5 w-10 overflow-hidden rounded-full bg-bg-4">
+                          <span className={`block h-full rounded-full transition-all ${qColor}`} style={{ width: `${Math.max(4, Math.min(100, qPct))}%` }} />
+                        </span>
+                        <span className="font-mono text-[10px] text-ink-dim">{qPct}%</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="h-1.5 w-10 overflow-hidden rounded-full bg-bg-4">
+                          <span className={`block h-full rounded-full transition-all ${u.tokens > 0 ? tokColor : 'bg-ok/50'}`} style={{ width: `${u.tokens > 0 ? tokPct : 0}%` }} />
+                        </span>
+                        <span className="font-mono text-[10px] text-ink-dim">{u.tokens > 0 ? fmtK(u.tokens) : '0 tok'}</span>
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {route === 'main' && detail && (
             <>
               <IconButton icon="panelBottom" label={panels.bottom ? 'Recolher console' : 'Abrir console e recursos'} active={panels.bottom} onClick={() => setPanel({ bottom: !panels.bottom })} />

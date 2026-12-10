@@ -1,4 +1,4 @@
-import type { Effort, ProviderCapabilities, ProviderId, ConnectionState } from '../../shared/types';
+import type { Effort, ProviderCapabilities, ProviderId, ConnectionState, ProviderQuota, TurnUsage } from '../../shared/types';
 
 export interface ProviderEnvCtx {
   /** diretório de sessão isolada (data/.session-runtime/<id>) ou '' para modo sistema */
@@ -40,6 +40,7 @@ export interface InvokeResult {
   cancelled?: boolean;
   exitCode?: number | null;
   stderr?: string;
+  usage?: TurnUsage;
 }
 
 export interface ProviderStatusResult {
@@ -47,6 +48,7 @@ export interface ProviderStatusResult {
   version: string;
   account: string;
   detail: string;
+  quota?: ProviderQuota;
 }
 
 export interface ProviderAdapter {
@@ -59,7 +61,7 @@ export interface ProviderAdapter {
   exeNames: string[];
   runtimeSubdir: string;
   status(ctx: ProviderEnvCtx): Promise<ProviderStatusResult>;
-  buildInvocation(ctx: ProviderEnvCtx, req: InvokeRequest): { args: string[]; stdin: string; env: Record<string, string>; parse: (stdout: string, stderr: string) => { text: string; error?: string } };
+  buildInvocation(ctx: ProviderEnvCtx, req: InvokeRequest): { args: string[]; stdin: string; env: Record<string, string>; parse: (stdout: string, stderr: string) => { text: string; error?: string; usage?: TurnUsage } };
   /** comando para abrir o fluxo oficial de login */
   loginArgs(): string[];
   logoutArgs(): string[] | null;

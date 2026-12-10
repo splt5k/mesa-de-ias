@@ -80,7 +80,7 @@ export class ProviderService {
         return { ...base, state: 'nao_instalada', cliPath: '', cliSource: 'nenhuma', version: '', account: '', detail: 'CLI não encontrada em runtime/clis/ nem no PATH. Use "Baixar/atualizar CLI".' };
       }
       const st = await a.status(ctx);
-      return { ...base, state: st.state, cliPath: ctx.cli.displayPath, cliSource: ctx.cli.source === 'runtime' ? 'runtime' : 'path', version: st.version, account: st.account, detail: st.detail };
+      return { ...base, state: st.state, cliPath: ctx.cli.displayPath, cliSource: ctx.cli.source === 'runtime' ? 'runtime' : 'path', version: st.version, account: st.account, detail: st.detail, quota: st.quota };
     } finally {
       cleanSandbox(sb);
     }
@@ -113,7 +113,7 @@ export class ProviderService {
         const rate = /rate.?limit|429|quota|too many requests/i.test(`${parsed.error ?? ''}${r.stderr}`) ? ' (limite de uso/rate limit)' : '';
         return { ok: false, text: parsed.text, error: `${parsed.error || r.stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `código de saída ${r.exitCode}`}${rate}`, exitCode: r.exitCode, stderr: r.stderr };
       }
-      return { ok: true, text: parsed.text, exitCode: r.exitCode, stderr: r.stderr };
+      return { ok: true, text: parsed.text, exitCode: r.exitCode, stderr: r.stderr, usage: parsed.usage };
     } finally {
       cleanSandbox(sb);
     }

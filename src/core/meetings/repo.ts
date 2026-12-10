@@ -33,7 +33,7 @@ export class MeetingRepo {
     for (const d of readdirSync(this.dir, { withFileTypes: true })) {
       if (!d.isDirectory()) continue;
       const m = readJson<Meeting | null>(join(this.dir, d.name, 'meeting.json'), null);
-      if (m) out.push({ id: m.id, name: m.name, state: m.state, pinned: m.pinned, archived: m.archived, updatedAt: m.updatedAt });
+      if (m) out.push({ id: m.id, name: m.name, state: m.state, pinned: m.pinned, archived: m.archived, updatedAt: m.updatedAt, workspaceRoot: m.workspaceRoot ?? '' });
     }
     return out.sort((a, b) => (a.pinned === b.pinned ? b.updatedAt.localeCompare(a.updatedAt) : a.pinned ? -1 : 1));
   }
@@ -44,7 +44,7 @@ export class MeetingRepo {
     return m;
   }
 
-  create(input: { name: string; subject: string; copyFrom?: string }): Meeting {
+  create(input: { name: string; subject: string; copyFrom?: string; workspaceRoot?: string }): Meeting {
     const id = randomUUID();
     const now = new Date().toISOString();
     const src = input.copyFrom ? this.get(input.copyFrom) : null;
@@ -59,7 +59,7 @@ export class MeetingRepo {
     const m: Meeting = {
       id, name: input.name || 'Nova reunião', subject: input.subject, createdAt: now, updatedAt: now, state: 'Rascunho', pinned: false, archived: false,
       participants, limits: src ? { ...src.limits } : { ...this.defaults.limits }, permission: src?.permission ?? 'somente_leitura', reporter: src?.reporter ?? '',
-      workspaceRoot: src?.workspaceRoot ?? '', cycleCount: 0, draft: '', closeReason: ''
+      workspaceRoot: input.workspaceRoot ?? src?.workspaceRoot ?? '', cycleCount: 0, draft: '', closeReason: ''
     };
     mkdirSync(this.meetingDir(id), { recursive: true });
     writeJsonAtomic(this.file(id), m);

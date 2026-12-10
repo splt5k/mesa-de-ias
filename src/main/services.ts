@@ -23,6 +23,7 @@ import { scanFolder } from '../core/context/scanner';
 import { listWorkspace } from '../core/resources/workspace';
 import { SshSession } from '../core/resources/ssh';
 import { reportToMarkdown } from '../core/debate/report';
+import { buildConversationPdfHtml } from '../core/meetings/pdfHtml';
 import { redact } from '../core/logging/redact';
 import type { ActionExecutors } from '../core/actions/manager';
 
@@ -36,6 +37,7 @@ export interface CoreHooks {
   send<K extends keyof MesaEvents>(channel: K, payload: MesaEvents[K]): void;
   web: WebBridge;
   saveDialog(defaultName: string, ext: string): Promise<string | null>;
+  exportPdfHtml?(file: string, html: string): Promise<void>;
   version: string;
 }
 
@@ -285,7 +287,20 @@ export class MesaCore {
         parts.push(`Workspace compartilhado (${basename(m.workspaceRoot)}), ${files.length} arquivo(s) listado(s):\n${files.join('\n')}`);
       }
       const s = this.ssh.get(id);
-      if (s?.status().connected) parts.push(`Terminal SSH (${s.status().username}@${s.status().host}) — saída recente:\n${redact(s.buffer().slice(-4000))}`);
+      if (s?.status().connected) {
+        const buf = redact(s.buffer().slice(-8000)).trim();
+        parts.push(`Terminal SSH conectado (${s.status().username}@${s.status().host}) — saída recente:\n${buf || '(sem saída ainda)'}`);
+      }
+      try {
+        const page = await this.hooks.web.extractPage();
+        if (page && page.url && !/^about:blank$/i.test(page.url) && !/^https?:\/\/(www\.)?duckduckgo\.com\/?$/i.test(page.url)) {
+          const text = redact((page.text || '').trim().slice(0, 12000));
+          const sel = page.selection ? `\nSeleção atual: ${redact(page.selection.slice(0, 2000))}` : '';
+          parts.push(`Navegador Web integrado (página aberta agora):\nTítulo: ${page.title}\nURL: ${page.url}${sel}\nConteúdo extraído:\n${text || '(página sem texto visível)'}`);
+        }
+      } catch {
+        /* navegador fechado ou página sem resposta */
+      }
       return parts.join('\n\n');
     };
   }
@@ -312,6 +327,7 @@ export class MesaCore {
         meeting: () => this.repo.get(id),
         setMeeting: (patch) => {
           this.repo.update(id, patch);
+          this.infoCache = null;
           this.send('meeting:changed', { meetingId: id });
         },
         invoke: (p, req) => {
@@ -335,6 +351,7 @@ export class MesaCore {
         proposeActions: (cycle, by, list) => {
           actions.setExecutors(this.executors(id));
           for (const a of list) actions.propose(cycle, by, a);
+          this.infoCache = null;
           this.send('meeting:changed', { meetingId: id });
         },
         resourcesDigest: this.resourcesDigest(id),
@@ -357,8 +374,22 @@ export class MesaCore {
       this.runs.set(id, run);
       if (est.overBudget) this.send('notify', { title: 'Contexto acima do orçamento', body: `O contexto incluído (${est.total} caracteres) excede o orçamento (${m.limits.contextCharBudget}); alguns arquivos serão truncados — veja o manifesto de envio.` });
       const names = ctxStore.list().filter((i) => i.included && i.supported).map((i) => i.name);
-      void run
-        .run(text, { attachmentNames: names, mode })
+      const urlMatch = text.match(/https?:\/\/[^\s<>"')]+/i);
+      const autoNav = async () => {
+        if (urlMatch) {
+          const rawUrl = urlMatch[0].replace(/[.,;:!?]+$/, '');
+          try {
+            await this.hooks.web.runAction({
+              tipo: 'acao_web', caminho: '', destino: '', conteudo: '', comando: '',
+              url: rawUrl, acao_web: 'navegar', seletor: '', valor: '', justificativa: 'URL citada na mensagem do usuário'
+            });
+          } catch {
+            /* segue o ciclo mesmo se a URL falhar */
+          }
+        }
+        return run.run(text, { attachmentNames: names, mode });
+      };
+      void autoNav()
         .catch((e) => this.send('notify', { title: 'Erro no ciclo', body: (e as Error).message }))
         .finally(() => {
           try {
@@ -366,6 +397,7 @@ export class MesaCore {
           } catch {
             /* ignora */
           }
+          this.infoCache = null;
           this.send('meeting:changed', { meetingId: id });
         });
       this.send('meeting:changed', { meetingId: id });
@@ -655,6 +687,23 @@ export class MesaCore {
         const turns = this.repo.events(id).filter((e) => e.type === 'turn' && e.cycle === cycle);
         writeFileSync(file, JSON.stringify({ reuniao: { id: m.id, nome: m.name, assunto: m.subject }, ciclo: cycle, relatorio: rep.report, sintese_narrativa: rep.narrative, turnos: turns, log_de_mudancas: this.repo.actions(id).log() }, null, 2), 'utf8');
       }
+      return { ok: true, data: file };
+    } catch (e) {
+      return fail(e);
+    }
+  }
+
+  async exportPdf(id: string): Promise<Result<string>> {
+    try {
+      if (!this.hooks.exportPdfHtml) throw new Error('Exportação de PDF indisponível neste ambiente.');
+      const m = this.repo.get(id);
+      const evs = this.repo.events(id);
+      if (!evs.length) throw new Error('A conversa está vazia.');
+      const safeName = (m.name || 'conversa').replace(/[^\w\- ]+/g, '_').trim() || 'conversa';
+      const file = await this.hooks.saveDialog(`${safeName}.pdf`, 'pdf');
+      if (!file) return { ok: false, error: 'Exportação cancelada.' };
+      const html = buildConversationPdfHtml(m, evs);
+      await this.hooks.exportPdfHtml(file, html);
       return { ok: true, data: file };
     } catch (e) {
       return fail(e);

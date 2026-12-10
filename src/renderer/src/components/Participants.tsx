@@ -40,7 +40,7 @@ export function Participants({ detail, providers, onOpenConnections }: Props) {
           return (
             <div
               key={p.provider}
-              className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors ${
+              className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs transition-colors ${
                 p.enabled ? 'border-line bg-bg-2 text-ink' : 'border-line/50 bg-bg-1 text-ink-faint opacity-60'
               }`}
             >
@@ -57,7 +57,7 @@ export function Participants({ detail, providers, onOpenConnections }: Props) {
                 <>
                   <select
                     aria-label={`Modelo de ${info?.label ?? p.provider}`}
-                    className="rounded border border-line bg-bg-1 px-1.5 py-0.5 text-[11px] text-ink focus:border-brand focus:outline-none"
+                    className="rounded-lg border border-line bg-bg-1 px-1.5 py-0.5 text-[11px] text-ink focus:border-brand focus:outline-none"
                     value={p.model}
                     onChange={(e) => patchOne(p.provider, { model: e.target.value })}
                   >
@@ -68,7 +68,7 @@ export function Participants({ detail, providers, onOpenConnections }: Props) {
                   {info?.capabilities.effort && (
                     <select
                       aria-label={`Esforço de ${info?.label ?? p.provider}`}
-                      className="rounded border border-line bg-bg-1 px-1.5 py-0.5 text-[11px] text-ink focus:border-brand focus:outline-none"
+                      className="rounded-lg border border-line bg-bg-1 px-1.5 py-0.5 text-[11px] text-ink focus:border-brand focus:outline-none"
                       value={p.effort}
                       onChange={(e) => patchOne(p.provider, { effort: e.target.value as Effort | '' })}
                     >

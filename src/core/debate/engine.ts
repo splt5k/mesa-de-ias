@@ -358,7 +358,7 @@ export class DebateRun {
     });
     if (r.cancelled || signal.aborted) return null;
     if (!r.ok) return base({ status: r.timedOut ? 'timeout' : 'erro', error: r.error ?? 'falha', raw: r.text ?? '', durationMs: this.now() - started });
-    return base({ raw: r.text.trim(), durationMs: this.now() - started });
+    return base({ raw: r.text.trim(), durationMs: this.now() - started, usage: r.usage });
   }
 
   // ------------------------------------------------------------- etapas
@@ -480,7 +480,7 @@ export class DebateRun {
       }
       if (!parsed.structured) warning = `Resposta fora do esquema JSON (${parsed.errors.join('; ')}); texto bruto preservado e não contabilizado na análise estruturada.`;
     }
-    return base({ raw: r.text, structured: parsed.structured, parseWarning: warning, durationMs: this.now() - started });
+    return base({ raw: r.text, structured: parsed.structured, parseWarning: warning, durationMs: this.now() - started, usage: r.usage });
   }
 
   /** Todos os turns do ciclo (para testes e relatórios). */

@@ -80,6 +80,28 @@ function ProviderCard({ info, onChanged }: { info: ProviderInfo; onChanged: () =
           <p className="mt-1 truncate text-xs text-ink-dim">
             {info.account || info.detail || (connected ? 'Pronto para uso' : 'Clique em Conectar para autenticar')}
           </p>
+          {info.quota && (info.quota.fiveHourPct !== undefined || info.quota.weeklyPct !== undefined) && (
+            <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-ink-dim">
+              {info.quota.fiveHourPct !== undefined && (
+                <span className="flex items-center gap-1.5">
+                  <span>5h:</span>
+                  <span className="h-1.5 w-16 overflow-hidden rounded-full bg-bg-4">
+                    <span className={`block h-full rounded-full ${info.quota.fiveHourPct >= 40 ? 'bg-ok' : info.quota.fiveHourPct >= 15 ? 'bg-warn' : 'bg-bad'}`} style={{ width: `${Math.max(4, Math.min(100, info.quota.fiveHourPct))}%` }} />
+                  </span>
+                  <span className="font-mono">{info.quota.fiveHourPct}%</span>
+                </span>
+              )}
+              {info.quota.weeklyPct !== undefined && (
+                <span className="flex items-center gap-1.5">
+                  <span>Semanal:</span>
+                  <span className="h-1.5 w-16 overflow-hidden rounded-full bg-bg-4">
+                    <span className={`block h-full rounded-full ${info.quota.weeklyPct >= 40 ? 'bg-ok' : info.quota.weeklyPct >= 15 ? 'bg-warn' : 'bg-bad'}`} style={{ width: `${Math.max(4, Math.min(100, info.quota.weeklyPct))}%` }} />
+                  </span>
+                  <span className="font-mono">{info.quota.weeklyPct}%</span>
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -172,8 +194,12 @@ function ProviderCard({ info, onChanged }: { info: ProviderInfo; onChanged: () =
 }
 
 export function ConnectionsScreen({ providers, onChanged }: { providers: ProviderInfo[]; onChanged: () => void }) {
+  const anyConnected = providers.some((p) => p.state === 'conectado');
   return (
     <Page title="Conexões">
+      {providers.length > 0 && !anyConnected && (
+        <Notice tone="warn" className="mb-4">Conecte pelo menos uma IA abaixo para liberar o chat e as reuniões.</Notice>
+      )}
       <p className="mb-4 text-sm text-ink-dim">Conecte suas contas oficiais para usar as IAs na sala.</p>
       <div className="space-y-3">{providers.map((p) => <ProviderCard key={p.id} info={p} onChanged={onChanged} />)}</div>
     </Page>

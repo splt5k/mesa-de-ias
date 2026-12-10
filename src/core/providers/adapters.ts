@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Effort } from '../../shared/types';
+import type { Effort, ProviderQuota, TurnUsage } from '../../shared/types';
 import { runProcess } from './runner';
 import type { InvokeRequest, ProviderAdapter, ProviderEnvCtx, ProviderStatusResult } from './types';
 
@@ -106,8 +106,17 @@ export const claudeAdapter: ProviderAdapter = {
       if (!obj) obj = lastJsonObject(stdout);
       if (!obj) return { text: '', error: 'Saída da CLI não é JSON válido.' };
       if (obj.is_error === true) return { text: '', error: String(obj.result ?? obj.terminal_reason ?? 'erro da CLI') };
-      if (obj.structured_output && typeof obj.structured_output === 'object') return { text: JSON.stringify(obj.structured_output) };
-      return { text: String(obj.result ?? '') };
+      const u = obj.usage as Record<string, unknown> | undefined;
+      let usage: TurnUsage | undefined;
+      if (u && typeof u === 'object') {
+        const inp = Number(u.input_tokens ?? 0) + Number(u.cache_read_input_tokens ?? 0) + Number(u.cache_creation_input_tokens ?? 0);
+        const out = Number(u.output_tokens ?? 0);
+        const total = inp + out;
+        const cost = typeof obj.total_cost_usd === 'number' ? obj.total_cost_usd : undefined;
+        if (total > 0 || cost !== undefined) usage = { inputTokens: inp, outputTokens: out, totalTokens: total, costUsd: cost };
+      }
+      if (obj.structured_output && typeof obj.structured_output === 'object') return { text: JSON.stringify(obj.structured_output), usage };
+      return { text: String(obj.result ?? ''), usage };
     };
     return { args, stdin, env: this.sessionEnv(ctx.sessionDir), parse };
   }
@@ -165,19 +174,24 @@ export const codexAdapter: ProviderAdapter = {
     const parse = (stdout: string) => {
       let text = '';
       let err = '';
+      let usage: TurnUsage | undefined;
       for (const l of stdout.split(/\r?\n/)) {
         if (!l.startsWith('{')) continue;
         try {
           const o = JSON.parse(l);
           if (o.type === 'item.completed' && o.item?.type === 'agent_message') text = String(o.item.text ?? '');
-          else if (o.type === 'turn.failed') err = String(o.error?.message ?? 'turn.failed');
+          else if (o.type === 'turn.completed' && o.usage && typeof o.usage === 'object') {
+            const inp = Number(o.usage.input_tokens ?? 0);
+            const out = Number(o.usage.output_tokens ?? 0);
+            if (inp + out > 0) usage = { inputTokens: inp, outputTokens: out, totalTokens: inp + out };
+          } else if (o.type === 'turn.failed') err = String(o.error?.message ?? 'turn.failed');
           else if (o.type === 'error' && !err) err = String(o.message ?? '');
         } catch {
           /* ignora */
         }
       }
       if (!text && err) return { text: '', error: err };
-      return { text };
+      return { text, usage };
     };
     return { args, stdin: req.prompt, env: this.sessionEnv(ctx.sessionDir), parse };
   }
@@ -235,7 +249,14 @@ export const geminiAdapter: ProviderAdapter = {
     const r = await cliRun(ctx, ['usage'], env, 30000);
     const out = `${r.stdout}\n${r.stderr}`;
     if (/sign in|not (logged|signed)|log in/i.test(out)) return { state: 'desconectado', version, account: '', detail: 'Não autenticado' };
-    if (/limit remaining/i.test(out)) return { state: 'conectado', version, account: 'Conta Google (Antigravity)', detail: 'Sessão ativa' };
+    if (/limit remaining/i.test(out)) {
+      const m5h = out.match(/Gemini Models[^\r\n]*Five Hour Limit Remaining\s+(\d+)%/i);
+      const mWk = out.match(/Gemini Models[^\r\n]*Weekly Limit Remaining\s+(\d+)%/i);
+      const quota: ProviderQuota | undefined = m5h || mWk
+        ? { fiveHourPct: m5h ? Number(m5h[1]) : undefined, weeklyPct: mWk ? Number(mWk[1]) : undefined, label: 'Gemini Models', updatedAt: new Date().toISOString() }
+        : undefined;
+      return { state: 'conectado', version, account: 'Conta Google (Antigravity)', detail: 'Sessão ativa', quota };
+    }
     return { state: 'erro', version, account: '', detail: firstLine(out) || 'Estado de autenticação desconhecido' };
   },
   buildInvocation(ctx, req) {
@@ -258,11 +279,19 @@ export const geminiAdapter: ProviderAdapter = {
       }
       if (!res) return streamed.trim() ? { text: streamed.trim() } : { text: '', error: 'Saída da CLI sem evento de resultado.' };
       if (res.status !== 'SUCCESS') return { text: '', error: String(res.error || res.status || 'erro da CLI') };
-      if (res.structured_output && typeof res.structured_output === 'object') return { text: JSON.stringify(res.structured_output) };
+      const u = (res.usage ?? res.token_usage) as Record<string, unknown> | undefined;
+      let usage: TurnUsage | undefined;
+      if (u && typeof u === 'object') {
+        const inp = Number(u.input_tokens ?? u.prompt_tokens ?? 0);
+        const out = Number(u.output_tokens ?? u.completion_tokens ?? 0);
+        const total = Number(u.total_tokens ?? inp + out);
+        if (total > 0) usage = { inputTokens: inp || undefined, outputTokens: out || undefined, totalTokens: total };
+      }
+      if (res.structured_output && typeof res.structured_output === 'object') return { text: JSON.stringify(res.structured_output), usage };
       const text = String(res.response ?? '').trim();
       const denied = Array.isArray(res.denied_actions) ? res.denied_actions.length : 0;
       if (!text && denied) return { text: '', error: 'O modelo tentou usar uma ferramenta (negada pelo modo somente leitura) e não respondeu.' };
-      return { text };
+      return { text, usage };
     };
     return { args, stdin, env: this.sessionEnv(ctx.sessionDir), parse };
   }
