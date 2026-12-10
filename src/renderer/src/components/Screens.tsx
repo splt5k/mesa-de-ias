@@ -34,10 +34,27 @@ function Cap({ ok, label }: { ok: boolean; label: string }) {
 function ProviderCard({ info, onChanged }: { info: ProviderInfo; onChanged: () => void }) {
   const [prefs, setPrefs] = useState<ProviderPrefs>(info.prefs);
   const [catalog, setCatalog] = useState(info.prefs.models.join('\n'));
+  const [advanced, setAdvanced] = useState(false);
   const [busy, setBusy] = useState('');
+  const [waitingLogin, setWaitingLogin] = useState(false);
   const [testMsg, setTestMsg] = useState('');
 
   useEffect(() => { setPrefs(info.prefs); setCatalog(info.prefs.models.join('\n')); }, [info.prefs]);
+  useEffect(() => {
+    if (!waitingLogin) return;
+    if (info.state === 'conectado') {
+      setWaitingLogin(false);
+      toast.ok(`${info.label} conectado!`);
+      return;
+    }
+    let tries = 0;
+    const t = setInterval(() => {
+      tries++;
+      onChanged();
+      if (tries >= 30) setWaitingLogin(false);
+    }, 3000);
+    return () => clearInterval(t);
+  }, [waitingLogin, info.state, info.label, onChanged]);
 
   const step = async (name: string, fn: () => Promise<{ ok: boolean }>): Promise<void> => {
     setBusy(name);
@@ -49,78 +66,107 @@ function ProviderCard({ info, onChanged }: { info: ProviderInfo; onChanged: () =
   const editedModels = catalog.split('\n').map((m) => m.trim()).filter(Boolean);
   const dirty = JSON.stringify({ ...prefs, models: editedModels }) !== JSON.stringify(info.prefs);
   const caps = info.capabilities;
+  const connected = info.state === 'conectado';
 
   return (
     <article className="rounded-lg border border-line bg-bg-1 p-4">
-      <header className="flex flex-wrap items-center gap-2">
-        <ProviderBadge provider={info.id} />
-        <h2 className="text-sm font-semibold">{info.label}</h2>
-        <Badge tone={CONNECTION_TONE[info.state]}>{CONNECTION_LABEL[info.state]}</Badge>
-        <Badge tone={caps.validated ? 'ok' : 'warn'}>{caps.validated ? 'validado' : 'não validado'}</Badge>
-      </header>
-      {info.detail && <p className="mt-2 text-xs text-ink-dim">{info.detail}</p>}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <ProviderBadge provider={info.id} />
+            <h2 className="text-sm font-semibold">{info.label}</h2>
+            <Badge tone={CONNECTION_TONE[info.state]}>{CONNECTION_LABEL[info.state]}</Badge>
+          </div>
+          <p className="mt-1 truncate text-xs text-ink-dim">
+            {info.account || info.detail || (connected ? 'Pronto para uso' : 'Clique em Conectar para autenticar')}
+          </p>
+        </div>
 
-      <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-        <dt className="text-ink-faint">Conta</dt><dd>{info.account || '—'}</dd>
-        <dt className="text-ink-faint">CLI</dt>
-        <dd className="break-all font-mono">{info.cliPath || '—'} {info.version && <span className="text-ink-dim">({info.version})</span>}</dd>
-        <dt className="text-ink-faint">Origem</dt>
-        <dd>{info.cliSource === 'runtime' ? 'Embarcada (runtime)' : info.cliSource === 'path' ? 'PATH do sistema' : 'Nenhuma'}</dd>
-        <dt className="text-ink-faint">Portabilidade</dt><dd className="text-ink-dim">{info.sessionPortability || '—'}</dd>
-      </dl>
-
-      <ul className="mt-3 space-y-1">
-        <Cap ok={caps.images} label="Imagens" />
-        <Cap ok={caps.effort} label="Esforço de raciocínio" />
-        <Cap ok={caps.structuredOutput} label="Saída estruturada" />
-      </ul>
-      {caps.notes.length > 0 && <ul className="mt-2 list-disc space-y-0.5 pl-5 text-[11px] text-ink-faint">{caps.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
-
-      <SectionTitle>Preferências</SectionTitle>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field label="Modelo padrão"><input className={inputCls} list={`cat-${info.id}`} value={prefs.model} placeholder="Padrão da CLI" onChange={(e) => setPrefs({ ...prefs, model: e.target.value })} /></Field>
-        <datalist id={`cat-${info.id}`}>{editedModels.map((m) => <option key={m} value={m} />)}</datalist>
-        <Field label="Esforço padrão" hint={caps.effort ? undefined : 'Esta CLI não suporta esforço.'}>
-          <select className={inputCls} disabled={!caps.effort} value={prefs.effort} onChange={(e) => setPrefs({ ...prefs, effort: e.target.value as Effort | '' })}>
-            <option value="">Padrão</option>
-            {(caps.efforts.length ? caps.efforts : EFFORTS).map((e) => <option key={e} value={e}>{e}</option>)}
-          </select>
-        </Field>
-        <Field label="Modo de sessão">
-          <select className={inputCls} value={prefs.sessionMode} onChange={(e) => setPrefs({ ...prefs, sessionMode: e.target.value as ProviderPrefs['sessionMode'] })}>
-            <option value="isolada">Isolada (dados do aplicativo)</option>
-            <option value="sistema">Sistema (login do PC)</option>
-          </select>
-        </Field>
-        <label className="flex items-center gap-2 self-end pb-2 text-xs text-ink-dim">
-          <Toggle checked={prefs.allowPathFallback} onChange={(v) => setPrefs({ ...prefs, allowPathFallback: v })} label="Permitir CLI do PATH" /> Usar CLI do PATH se não houver embarcada
-        </label>
-      </div>
-      {prefs.sessionMode === 'sistema'
-        ? <Notice tone="warn" className="mt-2">Sessão do sistema: reutiliza o login existente neste PC e pode deixar rastros fora da pasta portátil. Evite em computadores de terceiros.</Notice>
-        : <Notice tone="neutral" className="mt-2">Sessão isolada: o login fica no cofre do aplicativo, sem alterar o login do PC.</Notice>}
-      <div className="mt-3">
-        <Field label="Catálogo de modelos (um por linha)"><textarea className={`${inputCls} h-20 font-mono text-xs`} value={catalog} onChange={(e) => setCatalog(e.target.value)} /></Field>
-      </div>
-      <div className="mt-2">
-        <Button size="sm" variant="primary" disabled={!dirty} busy={busy === 'save'} onClick={() => void step('save', () => run(api().saveProviderPrefs(info.id, { ...prefs, models: editedModels }), 'Preferências salvas.'))}>Salvar preferências</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {info.state === 'nao_instalada' ? (
+            <Button size="sm" variant="primary" icon="download" busy={busy === 'cli'} onClick={() => void step('cli', async () => {
+              const r = await run(api().prepareCli(info.id));
+              if (r.ok) toast.ok(r.data || 'CLI preparada.');
+              return r;
+            })}>Instalar CLI</Button>
+          ) : (
+            <Button size="sm" variant={connected ? undefined : 'primary'} busy={busy === 'login' || waitingLogin} onClick={() => void step('login', async () => {
+              const r = await run(api().loginProvider(info.id));
+              if (r.ok) {
+                setWaitingLogin(true);
+                toast.info(`Conclua o login de ${info.label} no navegador; o status atualizará sozinho.`);
+              }
+              return r;
+            })}>
+              {waitingLogin ? 'Aguardando login...' : connected ? 'Reconectar' : 'Conectar'}
+            </Button>
+          )}
+          <Button size="sm" busy={busy === 'test'} onClick={() => void step('test', async () => {
+            const r = await run(api().testProvider(info.id));
+            setTestMsg(r.ok && r.data ? `${r.data.message} (${r.data.ms} ms)` : '');
+            return r;
+          })}>Testar</Button>
+          {connected && (
+            <Button size="sm" variant="danger" busy={busy === 'logout'} onClick={() => void step('logout', () => run(api().logoutProvider(info.id), 'Desconectado.'))}>
+              Desconectar
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={() => setAdvanced((v) => !v)}>
+            {advanced ? 'Ocultar opções' : 'Avançado'}
+          </Button>
+        </div>
       </div>
 
-      <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-3">
-        <Button size="sm" busy={busy === 'test'} onClick={() => void step('test', async () => {
-          const r = await run(api().testProvider(info.id));
-          setTestMsg(r.ok && r.data ? `${r.data.message} (${r.data.ms} ms)` : '');
-          return r;
-        })}>Testar conexão</Button>
-        <Button size="sm" variant="primary" busy={busy === 'login'} onClick={() => void step('login', () => run(api().loginProvider(info.id)))}>{info.state === 'conectado' ? 'Reconectar' : 'Conectar'}</Button>
-        <Button size="sm" variant="danger" disabled={info.state === 'desconectado' || info.state === 'nao_instalada'} busy={busy === 'logout'} onClick={() => void step('logout', () => run(api().logoutProvider(info.id), 'Desconectado.'))}>Desconectar</Button>
-        <Button size="sm" icon="download" busy={busy === 'cli'} onClick={() => void step('cli', async () => {
-          const r = await run(api().prepareCli(info.id));
-          if (r.ok) toast.ok(r.data || 'CLI preparada.');
-          return r;
-        })}>Baixar / atualizar CLI</Button>
-      </div>
       {testMsg && <p className="mt-2 text-xs text-ok">{testMsg}</p>}
+
+      {advanced && (
+        <div className="mt-4 border-t border-line pt-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Modelo padrão"><input className={inputCls} list={`cat-${info.id}`} value={prefs.model} placeholder="Padrão da CLI" onChange={(e) => setPrefs({ ...prefs, model: e.target.value })} /></Field>
+            <datalist id={`cat-${info.id}`}>{editedModels.map((m) => <option key={m} value={m} />)}</datalist>
+            <Field label="Esforço padrão" hint={caps.effort ? undefined : 'Não suportado por esta CLI.'}>
+              <select className={inputCls} disabled={!caps.effort} value={prefs.effort} onChange={(e) => setPrefs({ ...prefs, effort: e.target.value as Effort | '' })}>
+                <option value="">Padrão</option>
+                {(caps.efforts.length ? caps.efforts : EFFORTS).map((e) => <option key={e} value={e}>{e}</option>)}
+              </select>
+            </Field>
+            <Field label="Modo de sessão">
+              <select className={inputCls} value={prefs.sessionMode} onChange={(e) => setPrefs({ ...prefs, sessionMode: e.target.value as ProviderPrefs['sessionMode'] })}>
+                <option value="isolada">Isolada (cofre do app)</option>
+                <option value="sistema">Sistema (login do PC)</option>
+              </select>
+            </Field>
+            <label className="flex items-center gap-2 self-end pb-2 text-xs text-ink-dim">
+              <Toggle checked={prefs.allowPathFallback} onChange={(v) => setPrefs({ ...prefs, allowPathFallback: v })} label="Permitir CLI do PATH" /> Usar CLI instalada no PC
+            </label>
+          </div>
+
+          <div className="mt-3">
+            <Field label="Modelos sugeridos (um por linha)"><textarea className={`${inputCls} h-16 font-mono text-xs`} value={catalog} onChange={(e) => setCatalog(e.target.value)} /></Field>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="primary" disabled={!dirty} busy={busy === 'save'} onClick={() => void step('save', () => run(api().saveProviderPrefs(info.id, { ...prefs, models: editedModels }), 'Preferências salvas.'))}>Salvar</Button>
+            <Button size="sm" icon="download" busy={busy === 'cli'} onClick={() => void step('cli', async () => {
+              const r = await run(api().prepareCli(info.id));
+              if (r.ok) toast.ok(r.data || 'CLI preparada.');
+              return r;
+            })}>Atualizar CLI</Button>
+          </div>
+
+          <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 border-t border-line pt-3 text-[11px] text-ink-dim">
+            <dt className="text-ink-faint">CLI</dt>
+            <dd className="break-all font-mono">{info.cliPath || '—'} {info.version && `(${info.version})`}</dd>
+            <dt className="text-ink-faint">Sessão</dt>
+            <dd>{info.sessionPortability || '—'}</dd>
+          </dl>
+          <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+            <Cap ok={caps.images} label="Imagens" />
+            <Cap ok={caps.effort} label="Esforço" />
+            <Cap ok={caps.structuredOutput} label="Saída estruturada" />
+          </ul>
+        </div>
+      )}
     </article>
   );
 }
@@ -128,8 +174,8 @@ function ProviderCard({ info, onChanged }: { info: ProviderInfo; onChanged: () =
 export function ConnectionsScreen({ providers, onChanged }: { providers: ProviderInfo[]; onChanged: () => void }) {
   return (
     <Page title="Conexões">
-      <p className="mb-4 text-sm text-ink-dim">Cada IA usa a CLI oficial do provedor. O estado abaixo é verificado de verdade; recursos não suportados são mostrados explicitamente.</p>
-      <div className="space-y-4">{providers.map((p) => <ProviderCard key={p.id} info={p} onChanged={onChanged} />)}</div>
+      <p className="mb-4 text-sm text-ink-dim">Conecte suas contas oficiais para usar as IAs na sala.</p>
+      <div className="space-y-3">{providers.map((p) => <ProviderCard key={p.id} info={p} onChanged={onChanged} />)}</div>
     </Page>
   );
 }

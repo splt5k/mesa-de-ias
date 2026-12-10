@@ -120,7 +120,7 @@ export const codexAdapter: ProviderAdapter = {
   label: 'OpenAI / Codex',
   exeNames: ['codex'],
   runtimeSubdir: 'codex',
-  defaultModels: [],
+  defaultModels: ['gpt-5.4', 'gpt-5.4-mini', 'gpt-5.3-codex', 'o3'],
   sessionPortability:
     'A credencial é o arquivo auth.json dentro de CODEX_HOME: a sessão viaja pronta no pendrive (cofre criptografado).',
   capabilities: {
@@ -207,7 +207,7 @@ export const geminiAdapter: ProviderAdapter = {
   runtimeSubdir: 'gemini',
   defaultModels: GEMINI_FAMILIES,
   sessionPortability:
-    'Na sessão isolada o app redireciona USERPROFILE e força o token em arquivo (AGY_CLI_FORCE_FILE_TOKEN_STORAGE), então a credencial fica no cofre do pendrive e viaja com ele. No modo "sistema" a CLI usa o login do Windows (Gerenciador de Credenciais), que não é portátil.',
+    'Usa a conta Google já autenticada na Antigravity CLI (agy) neste PC. No Windows, a sessão isolada do agy não persiste o token entre chamadas, por isso o modo Sistema é o padrão.',
   capabilities: {
     images: false,
     effort: true,

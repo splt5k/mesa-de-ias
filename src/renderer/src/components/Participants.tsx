@@ -16,8 +16,7 @@ interface Props {
   onOpenConnections: () => void;
 }
 
-export function Participants({ detail, providers, compact, onOpenConnections }: Props) {
-  const [open, setOpen] = useState(!compact);
+export function Participants({ detail, providers, onOpenConnections }: Props) {
   const { meeting, run } = detail;
   const active = meeting.participants.filter((p) => p.enabled);
 
@@ -28,33 +27,66 @@ export function Participants({ detail, providers, compact, onOpenConnections }: 
     void save(meeting.participants.map((p) => (p.provider === provider ? { ...p, ...patch } : p)));
   };
 
-  const expanded = open || !compact;
-
   return (
-    <section className="border-b border-line bg-bg-1" aria-label="Participantes">
-      <div className="flex items-center gap-2 px-3 py-1.5">
-        {compact && (
-          <IconButton icon={open ? 'chevronDown' : 'chevronRight'} label={open ? 'Recolher participantes' : 'Expandir participantes'} onClick={() => setOpen(!open)} />
-        )}
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-faint">Participantes</h2>
-        {!expanded && active.map((p) => <ProviderBadge key={p.provider} provider={p.provider} />)}
-        <button type="button" className="ml-auto text-xs text-ink-dim underline-offset-2 hover:text-ink hover:underline" onClick={onOpenConnections}>Gerenciar conexões</button>
+    <section className="border-b border-line bg-bg-1 px-3 py-1.5" aria-label="Participantes">
+      <div className="flex flex-wrap items-center gap-2">
+        {meeting.participants.map((p) => {
+          const info = providers.find((x) => x.id === p.provider);
+          const rt = run.participants.find((x) => x.provider === p.provider);
+          const connected = info?.state === 'conectado';
+          const thinking = rt?.state === 'Analisando';
+          const models = info?.prefs.models ?? [];
+          const hasCustom = Boolean(p.model && !models.includes(p.model));
+          return (
+            <div
+              key={p.provider}
+              className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors ${
+                p.enabled ? 'border-line bg-bg-2 text-ink' : 'border-line/50 bg-bg-1 text-ink-faint opacity-60'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => patchOne(p.provider, { enabled: !p.enabled })}
+                title={connected ? (p.enabled ? 'Desativar nesta sala' : 'Ativar nesta sala') : 'Provedor não conectado'}
+                className="flex items-center gap-1.5 font-medium hover:text-brand"
+              >
+                <span className={`h-2 w-2 rounded-full ${thinking ? 'dot-live bg-brand' : connected ? (p.enabled ? 'bg-ok' : 'bg-ink-faint') : 'bg-warn'}`} />
+                <span>{info?.label ?? p.provider}</span>
+              </button>
+              {p.enabled && (
+                <>
+                  <select
+                    aria-label={`Modelo de ${info?.label ?? p.provider}`}
+                    className="rounded border border-line bg-bg-1 px-1.5 py-0.5 text-[11px] text-ink focus:border-brand focus:outline-none"
+                    value={p.model}
+                    onChange={(e) => patchOne(p.provider, { model: e.target.value })}
+                  >
+                    <option value="">Modelo: Padrão</option>
+                    {hasCustom && <option value={p.model}>{p.model}</option>}
+                    {models.map((m) => <option key={m} value={m}>{m}</option>)}
+                  </select>
+                  {info?.capabilities.effort && (
+                    <select
+                      aria-label={`Esforço de ${info?.label ?? p.provider}`}
+                      className="rounded border border-line bg-bg-1 px-1.5 py-0.5 text-[11px] text-ink focus:border-brand focus:outline-none"
+                      value={p.effort}
+                      onChange={(e) => patchOne(p.provider, { effort: e.target.value as Effort | '' })}
+                    >
+                      <option value="">Esforço: Padrão</option>
+                      {info.capabilities.efforts.map((ef) => <option key={ef} value={ef}>{EFFORT_LABEL[ef]}</option>)}
+                    </select>
+                  )}
+                </>
+              )}
+              {p.enabled && !connected && (
+                <button type="button" className="text-[11px] text-warn underline" onClick={onOpenConnections}>conectar</button>
+              )}
+            </div>
+          );
+        })}
+        {active.length === 0 && <span className="text-xs text-bad">Ative ao menos uma IA</span>}
+        <button type="button" className="ml-auto text-xs text-ink-dim underline-offset-2 hover:text-ink hover:underline" onClick={onOpenConnections}>Conexões</button>
       </div>
-      {expanded && (
-        <div className="px-3 pb-2">
-          {active.length === 1 && (
-            <Notice tone="warn" className="mb-2">Análise individual + autocrítica — não é consenso multi-IA.</Notice>
-          )}
-          {active.length === 0 && <Notice tone="bad" className="mb-2">Nenhum participante ativo. Ative ao menos um provedor.</Notice>}
-          <div className={`grid gap-2 ${compact ? 'grid-cols-1' : 'grid-cols-1 xl:grid-cols-3'}`}>
-            {meeting.participants.map((p) => {
-              const info = providers.find((x) => x.id === p.provider);
-              const rt = run.participants.find((x) => x.provider === p.provider);
-              return <ParticipantRow key={p.provider} p={p} info={info} rtState={rt?.state} rtRole={rt?.role ?? ''} onPatch={(patch) => patchOne(p.provider, patch)} onOpenConnections={onOpenConnections} />;
-            })}
-          </div>
-        </div>
-      )}
     </section>
   );
 }

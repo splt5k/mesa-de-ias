@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type
 import { api, errMsg, run, safe } from '../lib/api';
 import { countLines, fmtNum } from '../lib/format';
 import { toast } from '../lib/toast';
-import type { Meeting, RunSnapshot } from '../lib/types';
+import type { CycleMode, Meeting, RunSnapshot } from '../lib/types';
 import { useAddPaths } from './FolderTreeModal';
 import { Icon } from './Icon';
 import { ImageThumb, TextItemModal } from './ItemViews';
@@ -27,6 +27,7 @@ interface Props { meeting: Meeting; run: RunSnapshot; sendOnEnter: boolean; onli
 
 export function Composer({ meeting, run: runState, sendOnEnter, online }: Props) {
   const [text, setText] = useState(meeting.draft);
+  const [mode, setMode] = useState<CycleMode>('rapido');
   const [staged, setStaged] = useState<Staged[]>([]);
   const [viewing, setViewing] = useState<Staged | null>(null);
   const [busy, setBusy] = useState(false);
@@ -97,14 +98,14 @@ export function Composer({ meeting, run: runState, sendOnEnter, online }: Props)
   };
 
   const canStart = !active;
-  const label = active ? 'Enviar diretriz' : meeting.state === 'Rascunho' ? 'Iniciar debate' : 'Novo ciclo';
+  const label = active ? 'Enviar diretriz' : mode === 'rapido' ? 'Enviar' : 'Iniciar debate';
 
   const submit = async (): Promise<void> => {
     const t = text.trim();
-    if (!t) { toast.info(active ? 'Escreva a diretriz do Presidente.' : 'Escreva a pauta do debate.'); return; }
+    if (!t) { toast.info(active ? 'Escreva a diretriz.' : 'Escreva sua mensagem.'); return; }
     if (!online) { toast.error('Sem rede: a reunião está em modo leitura.'); return; }
     setBusy(true);
-    const r = await run(active ? api().sendDirective(meeting.id, t) : api().startCycle(meeting.id, t));
+    const r = await run(active ? api().sendDirective(meeting.id, t) : api().startCycle(meeting.id, t, mode));
     setBusy(false);
     if (r.ok) { setText(''); setStaged([]); }
   };
@@ -138,21 +139,36 @@ export function Composer({ meeting, run: runState, sendOnEnter, online }: Props)
           <textarea
             ref={area} value={text} rows={1} onChange={(e) => setText(e.target.value)} onPaste={onPaste} onKeyDown={onKey}
             aria-label="Mensagem para a mesa"
-            placeholder={active ? 'Diretriz do Presidente para a mesa...' : 'Descreva a pauta ou o problema para a mesa debater...'}
+            placeholder={active ? 'Diretriz para a mesa...' : mode === 'rapido' ? 'Escreva sua mensagem (cada IA responde 1 vez)...' : 'Descreva o problema para as IAs debaterem em rodadas...'}
             className="block max-h-[220px] w-full resize-none overflow-y-auto bg-transparent px-3 py-2.5 text-sm leading-relaxed placeholder:text-ink-faint focus:outline-none"
           />
           <div className="flex flex-wrap items-center gap-1 border-t border-line px-2 py-1.5">
             <IconButton icon="image" label="Anexar imagem" onClick={() => void pick('imagens')} />
             <IconButton icon="paperclip" label="Anexar arquivo(s)" onClick={() => void pick('arquivos')} />
             <IconButton icon="folder" label="Adicionar pasta" onClick={() => void pick('pasta')} />
-            <span className="ml-1 hidden text-[11px] text-ink-faint sm:inline">{sendOnEnter ? 'Enter envia · Shift+Enter quebra linha' : 'Ctrl+Enter envia · Enter quebra linha'}</span>
+            {!active && (
+              <div className="ml-1 inline-flex rounded-md border border-line bg-bg-1 p-0.5 text-xs" role="group" aria-label="Modo de envio">
+                <button
+                  type="button"
+                  onClick={() => setMode('rapido')}
+                  className={`rounded px-2 py-0.5 transition-colors ${mode === 'rapido' ? 'bg-brand text-white' : 'text-ink-dim hover:text-ink'}`}
+                  title="Cada IA responde 1 vez direto ao ponto (economiza tokens)"
+                >Conversa</button>
+                <button
+                  type="button"
+                  onClick={() => setMode('debate')}
+                  className={`rounded px-2 py-0.5 transition-colors ${mode === 'debate' ? 'bg-brand text-white' : 'text-ink-dim hover:text-ink'}`}
+                  title="Debate completo em rodadas com Advogado do Diabo e relatório"
+                >Debate</button>
+              </div>
+            )}
             <span className="ml-auto flex flex-wrap items-center gap-2">
-              {runState.running && <span className="flex items-center gap-1.5 text-xs text-brand"><span className="dot-live h-1.5 w-1.5 rounded-full bg-brand" />Rodando</span>}
+              {runState.running && <span className="flex items-center gap-1.5 text-xs text-brand"><span className="dot-live h-1.5 w-1.5 rounded-full bg-brand" />Respondendo</span>}
               {runState.paused && <span className="text-xs text-warn">Pausado</span>}
               {runState.running && <Button size="sm" icon="pause" onClick={() => void run(api().pause(meeting.id))}>Pausar</Button>}
               {runState.paused && <Button size="sm" icon="play" onClick={() => void run(api().resume(meeting.id))}>Retomar</Button>}
-              {active && <Button size="sm" variant="danger" icon="stop" onClick={() => void run(api().stop(meeting.id))}>Encerrar agora</Button>}
-              <Button variant="primary" size="sm" icon={canStart ? 'play' : 'send'} busy={busy} disabled={!online} title={online ? undefined : 'Offline — modo leitura'} onClick={() => void submit()}>{label}</Button>
+              {active && <Button size="sm" variant="danger" icon="stop" onClick={() => void run(api().stop(meeting.id))}>Parar</Button>}
+              <Button variant="primary" size="sm" icon={canStart && mode === 'debate' ? 'play' : 'send'} busy={busy} disabled={!online} title={online ? undefined : 'Offline — modo leitura'} onClick={() => void submit()}>{label}</Button>
             </span>
           </div>
         </div>

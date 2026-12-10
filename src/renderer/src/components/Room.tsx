@@ -56,12 +56,10 @@ function Timeline({ detail }: { detail: MeetingDetail }) {
 
 function ChairCard({ ev }: { ev: ChairEvent }) {
   return (
-    <article className="rounded-lg border border-brand/50 bg-brand/5 px-3 py-2.5">
-      <header className="mb-1.5 flex items-center gap-2">
-        <Icon name="gavel" size={14} className="text-brand" />
-        <span className="text-sm font-semibold text-brand">Presidente da Mesa</span>
-        <Badge tone="brand">{ev.kind === 'pauta' ? 'Pauta' : 'Diretriz'}</Badge>
-        <span className="ml-auto text-[11px] text-ink-faint">{fmtTime(ev.at)}</span>
+    <article className="ml-auto w-fit max-w-[85%] rounded-xl border border-brand/40 bg-brand/10 px-3.5 py-2.5">
+      <header className="mb-1 flex items-center gap-2 text-[11px] text-ink-dim">
+        <span className="font-semibold text-brand">{ev.kind === 'diretriz' ? 'Diretriz' : 'Você'}</span>
+        <span className="ml-auto text-ink-faint">{fmtTime(ev.at)}</span>
       </header>
       <Markdown text={ev.text} />
       {ev.attachments.length > 0 && (
@@ -102,14 +100,12 @@ function ReportCard({ ev, onOpen }: { ev: ReportEvent; onOpen: () => void }) {
 }
 
 function StageHeader({ ev }: { ev: StageEvent }) {
+  const title = ev.text || `Etapa ${ev.stage} — ${STAGE_NAMES[ev.stage]}${ev.round > 0 ? ` · Rodada ${ev.round}` : ''}`;
   return (
-    <div className="flex items-center gap-3 pt-2" role="separator">
-      <span className="h-px flex-1 bg-line" />
-      <span className="text-center text-[11px] font-medium uppercase tracking-wide text-ink-faint">
-        Ciclo {ev.cycle} · Etapa {ev.stage} — {STAGE_NAMES[ev.stage]}{ev.round > 0 ? ` · Rodada ${ev.round}` : ''}
-        {ev.text && <span className="ml-2 font-normal normal-case tracking-normal">{ev.text}</span>}
-      </span>
-      <span className="h-px flex-1 bg-line" />
+    <div className="flex items-center gap-3 pt-1" role="separator">
+      <span className="h-px flex-1 bg-line/70" />
+      <span className="text-center text-[11px] font-medium text-ink-faint">{title}</span>
+      <span className="h-px flex-1 bg-line/70" />
     </div>
   );
 }
@@ -117,6 +113,7 @@ function StageHeader({ ev }: { ev: StageEvent }) {
 export function Room({ detail, onOpenSummary }: { detail: MeetingDetail; onOpenSummary: () => void }) {
   const { meeting, events, run } = detail;
   const [filters, setFilters] = useState<Filters>(NO_FILTER);
+  const [showFilters, setShowFilters] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -125,6 +122,7 @@ export function Room({ detail, onOpenSummary }: { detail: MeetingDetail; onOpenS
   const labels = useMemo(() => [...new Set(events.flatMap((e) => (e.type === 'turn' ? [e.label] : [])))], [events]);
   const shown = useMemo(() => events.filter((e) => isVisible(e, filters)), [events, filters]);
   const filtering = filters.stage !== 0 || filters.participant !== '' || filters.devil || filters.query !== '';
+  const hasDebate = useMemo(() => events.some((e) => e.type === 'stage' || e.type === 'report'), [events]);
 
   const lastCycle = events.reduce((m, e) => Math.max(m, e.cycle), 0);
   const cycle = run.running ? run.cycle : lastCycle || meeting.cycleCount;
@@ -150,37 +148,50 @@ export function Room({ detail, onOpenSummary }: { detail: MeetingDetail; onOpenS
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="border-b border-line bg-bg-1 px-4 py-2.5">
+      <header className="border-b border-line bg-bg-1 px-4 py-2">
         <div className="mx-auto w-full max-w-[860px]">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="min-w-0 truncate text-base font-semibold">{meeting.name}</h1>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <h1 className="min-w-0 truncate text-sm font-semibold">{meeting.name}</h1>
             <Badge tone={meetingStateTone(meeting.state)}>{meeting.state}</Badge>
-            {(run.running || lastCycle > 0) && (
+            {(run.running || (hasDebate && lastCycle > 0)) && (
               <span className="text-xs text-ink-dim">
-                Ciclo {cycle}{run.running && run.round > 0 ? ` · Rodada ${run.round}` : ''}{duration > 0 ? ` · ${fmtDuration(duration)}` : ''}
+                {hasDebate ? `Ciclo ${cycle}` : ''}{run.running && run.round > 0 ? ` · Rodada ${run.round}` : ''}{duration > 0 ? `${hasDebate ? ' · ' : ''}${fmtDuration(duration)}` : ''}
               </span>
             )}
+            <button
+              type="button"
+              onClick={() => setShowFilters((v) => !v)}
+              className={`ml-auto flex items-center gap-1 rounded px-2 py-0.5 text-xs ${showFilters || filtering ? 'bg-bg-3 text-ink' : 'text-ink-dim hover:text-ink'}`}
+            >
+              <Icon name="search" size={12} /> {filtering ? 'Filtros ativos' : 'Filtrar'}
+            </button>
           </div>
-          {meeting.subject && <p className="mt-0.5 line-clamp-2 text-xs text-ink-dim">{meeting.subject}</p>}
-          <div className="mt-2.5"><Timeline detail={detail} /></div>
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <select className={`${inputCls} !w-auto !py-1 !text-xs`} value={filters.stage} onChange={(e) => set({ stage: Number(e.target.value) })} aria-label="Filtrar por etapa">
-              <option value={0}>Todas as etapas</option>
-              {[1, 2, 3, 4, 5, 6].map((s) => <option key={s} value={s}>{s}. {STAGE_NAMES[s]}</option>)}
-            </select>
-            <select className={`${inputCls} !w-auto !py-1 !text-xs`} value={filters.participant} onChange={(e) => set({ participant: e.target.value })} aria-label="Filtrar por participante">
-              <option value="">Todos os participantes</option>
-              {labels.map((l) => <option key={l} value={l}>{l}</option>)}
-            </select>
-            <label className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${filters.devil ? 'border-devil/50 text-devil' : 'border-line text-ink-dim'}`}>
-              <input type="checkbox" checked={filters.devil} onChange={(e) => set({ devil: e.target.checked })} /> Só Advogado do Diabo
-            </label>
-            <div className="relative min-w-[8rem] flex-1">
-              <Icon name="search" size={13} className="pointer-events-none absolute left-2 top-2 text-ink-faint" />
-              <input className={`${inputCls} !py-1 !pl-7 !text-xs`} placeholder="Buscar no texto da reunião" value={filters.query} onChange={(e) => set({ query: e.target.value })} />
+          {meeting.subject && <p className="mt-0.5 line-clamp-1 text-xs text-ink-dim">{meeting.subject}</p>}
+          {hasDebate && <div className="mt-2"><Timeline detail={detail} /></div>}
+          {(showFilters || filtering) && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              {hasDebate && (
+                <select className={`${inputCls} !w-auto !py-1 !text-xs`} value={filters.stage} onChange={(e) => set({ stage: Number(e.target.value) })} aria-label="Filtrar por etapa">
+                  <option value={0}>Todas as etapas</option>
+                  {[1, 2, 3, 4, 5, 6].map((s) => <option key={s} value={s}>{s}. {STAGE_NAMES[s]}</option>)}
+                </select>
+              )}
+              <select className={`${inputCls} !w-auto !py-1 !text-xs`} value={filters.participant} onChange={(e) => set({ participant: e.target.value })} aria-label="Filtrar por participante">
+                <option value="">Todas as IAs</option>
+                {labels.map((l) => <option key={l} value={l}>{l}</option>)}
+              </select>
+              {hasDebate && (
+                <label className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${filters.devil ? 'border-devil/50 text-devil' : 'border-line text-ink-dim'}`}>
+                  <input type="checkbox" checked={filters.devil} onChange={(e) => set({ devil: e.target.checked })} /> Só Advogado do Diabo
+                </label>
+              )}
+              <div className="relative min-w-[8rem] flex-1">
+                <Icon name="search" size={13} className="pointer-events-none absolute left-2 top-2 text-ink-faint" />
+                <input className={`${inputCls} !py-1 !pl-7 !text-xs`} placeholder="Buscar na conversa" value={filters.query} onChange={(e) => set({ query: e.target.value })} />
+              </div>
+              {filtering && <Button size="sm" variant="ghost" onClick={() => setFilters(NO_FILTER)}>Limpar</Button>}
             </div>
-            {filtering && <Button size="sm" variant="ghost" onClick={() => setFilters(NO_FILTER)}>Limpar filtros</Button>}
-          </div>
+          )}
         </div>
       </header>
 
@@ -188,7 +199,7 @@ export function Room({ detail, onOpenSummary }: { detail: MeetingDetail; onOpenS
         <div className="mx-auto flex w-full max-w-[860px] flex-col gap-3">
           {shown.length === 0 && (
             <div className="py-16 text-center text-sm text-ink-faint">
-              {filtering ? 'Nenhum item corresponde aos filtros.' : 'Escreva a pauta no campo abaixo e clique em “Iniciar debate”.'}
+              {filtering ? 'Nenhuma mensagem corresponde aos filtros.' : 'Envie uma mensagem abaixo (modo Conversa para resposta direta ou Debate para análise em rodadas).'}
             </div>
           )}
           {shown.map((e) => {

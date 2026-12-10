@@ -1,9 +1,10 @@
 import { statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
   PROVIDER_IDS, PROVIDER_LABEL,
-  type ActionRecord, type AppSettings, type AppState, type ChangeLogEntry, type ContextItem, type Meeting, type MeetingDetail, type MeetingEvent,
+  type ActionRecord, type AppSettings, type AppState, type ChangeLogEntry, type ContextItem, type CycleMode, type Meeting, type MeetingDetail, type MeetingEvent,
   type MeetingSummary, type NewMeetingInput, type ProviderId, type ProviderInfo, type ProviderPrefs, type ReportEvent, type RunSnapshot, type ScanResult,
   type SshStatus, type TerminalChunk, type AcaoProposta
 } from '../shared/types';
@@ -61,7 +62,7 @@ export class MesaCore {
     this.providers = new ProviderService({
       cliDir: paths.cliDir,
       sessionRuntimeDir: paths.sessionRuntimeDir,
-      sandboxRoot: join(paths.dataDir, '.sandbox'),
+      sandboxRoot: join(tmpdir(), 'mesa-de-ias-sandbox'),
       nodeExec: env.nodeExec,
       nodeIsElectron: env.nodeIsElectron,
       getPrefs: (id) => this.settings.prefs(id)
@@ -298,9 +299,9 @@ export class MesaCore {
     };
   }
 
-  startCycle(id: string, text: string): Result {
+  startCycle(id: string, text: string, mode?: CycleMode): Result {
     try {
-      if (!text.trim()) throw new Error('Escreva a pauta do debate antes de iniciar.');
+      if (!text.trim()) throw new Error('Escreva uma mensagem antes de enviar.');
       if (this.runs.get(id)?.isRunning()) throw new Error('Já existe um ciclo em execução nesta reunião.');
       const m = this.repo.get(id);
       const ctxStore = this.repo.context(id);
@@ -338,13 +339,26 @@ export class MesaCore {
         },
         resourcesDigest: this.resourcesDigest(id),
         actionsDigest: () => actions.digest(),
+        historyDigest: () => {
+          const evs = this.repo.events(id).slice(-12);
+          return evs
+            .flatMap((e) => {
+              if (e.type === 'chair') return [`Usuário: ${e.text.slice(0, 500)}`];
+              if (e.type === 'turn' && e.status === 'ok') {
+                const body = e.kind === 'chat' ? e.raw : e.structured && 'proposta' in e.structured ? e.structured.proposta : e.structured && 'posicao_final' in e.structured ? e.structured.posicao_final : '';
+                return body ? [`${PROVIDER_LABEL[e.provider]}: ${body.slice(0, 500)}`] : [];
+              }
+              return [];
+            })
+            .join('\n');
+        },
         notify: (title, body) => this.send('notify', { title, body })
       });
       this.runs.set(id, run);
       if (est.overBudget) this.send('notify', { title: 'Contexto acima do orçamento', body: `O contexto incluído (${est.total} caracteres) excede o orçamento (${m.limits.contextCharBudget}); alguns arquivos serão truncados — veja o manifesto de envio.` });
       const names = ctxStore.list().filter((i) => i.included && i.supported).map((i) => i.name);
       void run
-        .run(text, { attachmentNames: names })
+        .run(text, { attachmentNames: names, mode })
         .catch((e) => this.send('notify', { title: 'Erro no ciclo', body: (e as Error).message }))
         .finally(() => {
           try {

@@ -1,4 +1,5 @@
 import { randomBytes, scryptSync, timingSafeEqual, createCipheriv, createDecipheriv } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
@@ -25,6 +26,8 @@ export function validateNewPassword(pw: string): string | null {
 }
 
 /** Caches/histórico das CLIs que não são credencial (evita inflar o cofre; ex.: conversas e binários do agy). */
+// com USERPROFILE redirecionado o Windows cria AppData/INetCache etc. no perfil isolado (pastas protegidas, EPERM): nunca entram no cofre
+const VAULT_SKIP_SYS = /^[^/]+\/(AppData|Application Data|Local Settings|Cookies|NetHood|PrintHood|Recent|SendTo|Start Menu|Templates|My Documents|Documents|Downloads|Desktop)(\/|$)/i;
 const VAULT_SKIP = /(^|\/)\.gemini\/antigravity-cli\/(conversations|brain|cache|log|bin|builtin|updater|tmp|crashes|daemon|voice_chats)$/;
 
 export class AuthService {
@@ -99,7 +102,12 @@ export class AuthService {
         rmSync(this.runtimeDir, { recursive: true, force: true });
         return;
       } catch (e) {
-        if (i >= 8) throw e;
+        if (i >= 8) {
+          // pastas de sistema criadas no perfil isolado (junctions/ACL) resistem ao rmSync: tenta o rmdir do Windows
+          try { execFileSync('cmd.exe', ['/d', '/c', 'rd', '/s', '/q', this.runtimeDir], { stdio: 'ignore', timeout: 20000 }); } catch { /* segue */ }
+          if (!existsSync(this.runtimeDir)) return;
+          throw e;
+        }
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
       }
     }
@@ -149,15 +157,20 @@ export class AuthService {
     const files: { p: string; b: string }[] = [];
     const walk = (dir: string) => {
       if (!existsSync(dir)) return;
-      for (const name of readdirSync(dir)) {
+      let names: string[];
+      try { names = readdirSync(dir); } catch { return; } // pasta protegida/ilegível: ignora em vez de derrubar o cofre
+      for (const name of names) {
         const full = join(dir, name);
-        const st = statSync(full);
-        if (st.isDirectory()) {
-          if (!VAULT_SKIP.test(relative(this.runtimeDir, full).split(sep).join('/'))) walk(full);
-        }
-        else if (st.size < 20 * 1024 * 1024 && !name.endsWith('.lock')) {
-          files.push({ p: relative(this.runtimeDir, full).split(sep).join('/'), b: readFileSync(full).toString('base64') });
-        }
+        const rel = relative(this.runtimeDir, full).split(sep).join('/');
+        try {
+          const st = statSync(full);
+          if (st.isDirectory()) {
+            if (!VAULT_SKIP.test(rel) && !VAULT_SKIP_SYS.test(rel)) walk(full);
+          }
+          else if (st.size < 20 * 1024 * 1024 && !name.endsWith('.lock')) {
+            files.push({ p: rel, b: readFileSync(full).toString('base64') });
+          }
+        } catch { /* entrada inacessível: não faz parte da credencial */ }
       }
     };
     walk(this.runtimeDir);

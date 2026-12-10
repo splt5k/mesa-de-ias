@@ -2,7 +2,9 @@ import { DEFAULT_LIMITS, type AppSettings, type ProviderId, type ProviderPrefs }
 import type { AuthService } from './auth';
 import { writeJsonAtomic } from '../storage/atomic';
 
-const prefs = (models: string[]): ProviderPrefs => ({ model: '', effort: '', sessionMode: 'isolada', allowPathFallback: true, models });
+const prefs = (models: string[], sessionMode: ProviderPrefs['sessionMode'] = 'isolada'): ProviderPrefs => ({
+  model: '', effort: '', sessionMode, allowPathFallback: true, models
+});
 
 export function defaultSettings(ownerName = ''): AppSettings {
   return {
@@ -10,7 +12,11 @@ export function defaultSettings(ownerName = ''): AppSettings {
     autoLockMinutes: 15,
     defaultLimits: { ...DEFAULT_LIMITS },
     sendOnEnter: true,
-    providers: { claude: prefs(['sonnet', 'opus', 'haiku']), codex: prefs([]), gemini: prefs(['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen']) },
+    providers: {
+      claude: prefs(['sonnet', 'opus', 'haiku'], 'isolada'),
+      codex: prefs(['gpt-5.4', 'gpt-5.4-mini', 'gpt-5.3-codex', 'o3'], 'isolada'),
+      gemini: prefs(['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen'], 'sistema')
+    },
     panels: { left: true, right: true, bottom: false },
     window: { width: 1360, height: 860 }
   };

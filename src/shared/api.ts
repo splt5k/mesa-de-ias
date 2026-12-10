@@ -1,5 +1,5 @@
 import type {
-  ActionRecord, AppSettings, AppState, ContextItem, Meeting, MeetingDetail, MeetingEvent, MeetingSummary,
+  ActionRecord, AppSettings, AppState, ContextItem, CycleMode, Meeting, MeetingDetail, MeetingEvent, MeetingSummary,
   NewMeetingInput, ProviderId, ProviderInfo, ProviderPrefs, RunSnapshot, ScanResult, SshStatus, TerminalChunk,
   WebState, AcaoProposta, ChangeLogEntry
 } from './types';
@@ -60,8 +60,8 @@ export interface MesaApi {
   deleteMeeting(id: string): Promise<Result>;
 
   // ---- execução do debate ----
-  /** Inicia um novo ciclo (ou envia pauta). */
-  startCycle(id: string, text: string): Promise<Result>;
+  /** Inicia um novo ciclo (ou envia mensagem no modo rápido/debate). */
+  startCycle(id: string, text: string, mode?: CycleMode): Promise<Result>;
   pause(id: string): Promise<Result>;
   resume(id: string): Promise<Result>;
   stop(id: string): Promise<Result>;

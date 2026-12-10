@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   PROVIDER_LABEL,
-  type AcaoProposta, type AuditReport, type ChairEvent, type Meeting, type MeetingEvent, type ParticipantConfig, type ParticipantRuntimeState,
+  type AcaoProposta, type AuditReport, type ChairEvent, type CycleMode, type Meeting, type MeetingEvent, type ParticipantConfig, type ParticipantRuntimeState,
   type ProviderCapabilities, type ProviderId, type ReportEvent, type Role, type RunSnapshot, type Stage, type StageKind, type StageEvent,
   type TerminalChunk, type Turn
 } from '../../shared/types';
@@ -9,7 +9,7 @@ import type { InvokeRequest, InvokeResult } from '../providers/types';
 import type { BuiltContext } from '../context/store';
 import { activeSorted, letterOf } from './anonymize';
 import { evaluateRound, isEmptyAgreement } from './convergence';
-import { buildPrompt, narrativePrompt, REPAIR_PROMPT } from './prompts';
+import { buildPrompt, chatPrompt, narrativePrompt, REPAIR_PROMPT } from './prompts';
 import { buildReport, stateForOutcome, type EndCause } from './report';
 import { parseStructured, schemaFor } from './schemas';
 
@@ -25,6 +25,7 @@ export interface EngineDeps {
   proposeActions(cycle: number, proposedBy: string, actions: AcaoProposta[]): void;
   resourcesDigest(): Promise<string>;
   actionsDigest(): string;
+  historyDigest?(): string;
   notify?(title: string, body: string): void;
   now?(): number;
   /** intervalo de atualização do cronômetro (ms); 0 desliga (testes) */
@@ -34,7 +35,16 @@ export interface EngineDeps {
 class StopSignal extends Error {}
 class LimitSignal extends Error {}
 
-const ROLE: Record<StageKind, Role> = { analise: 'Analista', debate: 'Debatedor', advogado: 'Advogado do Diabo', revisao: 'Revisor' };
+const ROLE: Record<StageKind, Role> = { analise: 'Analista', debate: 'Debatedor', advogado: 'Advogado do Diabo', revisao: 'Revisor', chat: 'Resposta' };
+
+const CASUAL_RE = /^(oi+|ol[aá]+|opa+|e\s*a[ií]|fala+|salve+|bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|blz|beleza|hello|hi|hey|teste|testando|valeu|obrigad[oa]|ok|certo|entendi|show|top)(\s+(pessoal|galera|gente|time|mesa|tudo\s+bem|a[ií]|mano|doido))?[\s!?.,]*$/i;
+
+/** Detecta saudações ou mensagens casuais curtas sem anexos para evitar gastar 6 etapas de debate à toa. */
+export function isCasualMessage(text: string, hasAttachments = false): boolean {
+  if (hasAttachments) return false;
+  const clean = text.trim();
+  return clean.length > 0 && clean.length <= 50 && CASUAL_RE.test(clean);
+}
 const STAGE_NAME: Record<Stage, string> = {
   1: 'Etapa 1 — Análise independente (rodada cega)',
   2: 'Etapa 2 — Revelação simultânea',
@@ -148,7 +158,7 @@ export class DebateRun {
   }
 
   // ------------------------------------------------------------- execução
-  async run(pauta: string, opts: { attachmentNames?: string[] } = {}): Promise<AuditReport> {
+  async run(pauta: string, opts: { attachmentNames?: string[]; mode?: CycleMode } = {}): Promise<AuditReport> {
     if (this.running) throw new Error('Já existe um ciclo em execução nesta reunião.');
     const m0 = this.d.meeting();
     const active0 = activeSorted(m0.participants);
@@ -157,8 +167,13 @@ export class DebateRun {
     this.cycle = m0.cycleCount + 1;
     this.startedAt = this.now();
     this.d.setMeeting({ cycleCount: this.cycle, state: 'Em andamento', closeReason: '' });
-    this.d.appendEvent({ id: randomUUID(), type: 'chair', cycle: this.cycle, kind: 'pauta', text: pauta, at: new Date(this.startedAt).toISOString(), attachments: opts.attachmentNames ?? [] } as ChairEvent);
+    const attNames = opts.attachmentNames ?? [];
+    this.d.appendEvent({ id: randomUUID(), type: 'chair', cycle: this.cycle, kind: 'pauta', text: pauta, at: new Date(this.startedAt).toISOString(), attachments: attNames } as ChairEvent);
     this.pendingDirectives = [];
+
+    const quickMode = opts.mode === 'rapido' || isCasualMessage(pauta, attNames.length > 0);
+    if (quickMode) return this.runQuickChat(pauta, active0, opts.mode === 'rapido');
+
     const individual = active0.length === 1;
     let alive = active0;
     let cause: EndCause = 'completo';
@@ -253,6 +268,97 @@ export class DebateRun {
     this.emit();
     this.d.notify?.('Mesa de IAs', `Ciclo ${this.cycle} concluído: ${report.outcome}`);
     return report;
+  }
+
+  /** Modo conversa rápida (ou saudação curta): saudação responde em paralelo; conversa real responde em fila para uma IA ler e complementar a anterior. */
+  private async runQuickChat(pauta: string, active0: ParticipantConfig[], explicitQuick: boolean): Promise<AuditReport> {
+    let cause: EndCause = 'completo';
+    let causeDetail = explicitQuick ? 'Resposta direta (modo conversa).' : 'Mensagem curta respondida diretamente (sem rodadas de debate).';
+    const tick = this.d.tickMs === 0 ? null : setInterval(() => this.emit(), this.d.tickMs ?? 1000);
+    (tick as unknown as { unref?: () => void } | null)?.unref?.();
+    this.stage = 1;
+    this.round = 0;
+    this.emit();
+    const sequential = explicitQuick && !isCasualMessage(pauta, false) && active0.length > 1;
+    try {
+      this.stepAbort = new AbortController();
+      const signal = this.stepAbort.signal;
+      if (sequential) {
+        const prevReplies: string[] = [];
+        for (const p of active0) {
+          await this.gate();
+          this.setState(p.provider, 'Analisando', 'Resposta');
+          const t = await this.callChat(p, pauta, signal, prevReplies.join('\n\n'));
+          if (!t) break;
+          this.turns.push(t);
+          this.setState(t.provider, t.status === 'ok' ? 'Respondido' : 'Erro/Timeout', 'Resposta');
+          this.persist(t);
+          if (t.status === 'ok' && t.raw) prevReplies.push(`[${PROVIDER_LABEL[t.provider]}]\n${t.raw.slice(0, 4000)}`);
+        }
+      } else {
+        for (const p of active0) this.setState(p.provider, 'Analisando', 'Resposta');
+        const results = await Promise.all(active0.map((p) => this.callChat(p, pauta, signal, '')));
+        for (const t of results) {
+          if (!t) continue;
+          this.turns.push(t);
+          this.setState(t.provider, t.status === 'ok' ? 'Respondido' : 'Erro/Timeout', 'Resposta');
+          this.persist(t);
+        }
+      }
+      if (this.stopped) {
+        cause = 'manual';
+        causeDetail = 'Encerrado manualmente pelo Presidente da Mesa.';
+      }
+    } catch (e) {
+      if (e instanceof StopSignal) {
+        cause = 'manual';
+        causeDetail = 'Encerrado manualmente pelo Presidente da Mesa.';
+      } else {
+        cause = 'falha';
+        causeDetail = `Erro interno do motor: ${(e as Error).message}`;
+      }
+    } finally {
+      if (tick) clearInterval(tick);
+    }
+    const meeting = this.d.meeting();
+    const report = buildReport({ meeting, cycle: this.cycle, turns: this.turns, cause, causeDetail, rounds: 0, individualMode: active0.length === 1 });
+    const hasFail = this.turns.some((t) => t.status === 'erro' || t.status === 'timeout');
+    this.d.setMeeting({ state: hasFail ? 'Encerrada com falha parcial' : cause === 'manual' ? 'Encerrada manualmente' : 'Concluída', closeReason: causeDetail });
+    this.running = false;
+    this.paused = false;
+    this.stage = 0;
+    this.emit();
+    return report;
+  }
+
+  private async callChat(p: ParticipantConfig, pauta: string, signal: AbortSignal, roundReplies: string): Promise<Turn | null> {
+    const m = this.d.meeting();
+    const caps = this.d.capabilities(p.provider);
+    const delivered = this.delivered.get(p.provider) ?? new Set<string>();
+    this.delivered.set(p.provider, delivered);
+    const ctx = this.d.contextFor(p.provider, { budgetChars: m.limits.contextCharBudget, supportsImages: caps.images, delivered, first: true });
+    for (const f of ctx.sentFiles) if (f.status !== 'nao_enviado') delivered.add(f.itemId);
+    const prompt = chatPrompt({
+      pauta,
+      contextText: ctx.text,
+      contextNotes: ctx.notes,
+      resourcesDigest: await this.d.resourcesDigest(),
+      history: this.d.historyDigest?.() ?? '',
+      roundReplies
+    });
+    const started = this.now();
+    const base = (over: Partial<Turn>): Turn => ({
+      id: randomUUID(), type: 'turn', cycle: this.cycle, round: 0, stage: 1, kind: 'chat', provider: p.provider, model: p.model || 'padrão da CLI', label: p.label, role: 'Resposta',
+      status: 'ok', error: '', raw: '', structured: null, parseWarning: '', startedAt: new Date(started).toISOString(), durationMs: this.now() - started,
+      sentFiles: ctx.sentFiles, imageNotice: ctx.imageNotice, ...over
+    });
+    const r = await this.d.invoke(p.provider, {
+      prompt, model: p.model, effort: caps.effort ? p.effort : '', images: ctx.images, timeoutMs: m.limits.perReplyTimeoutSec * 1000, signal,
+      onData: (stream, t) => this.d.terminal({ source: p.label, provider: p.provider, stream, text: t })
+    });
+    if (r.cancelled || signal.aborted) return null;
+    if (!r.ok) return base({ status: r.timedOut ? 'timeout' : 'erro', error: r.error ?? 'falha', raw: r.text ?? '', durationMs: this.now() - started });
+    return base({ raw: r.text.trim(), durationMs: this.now() - started });
   }
 
   // ------------------------------------------------------------- etapas

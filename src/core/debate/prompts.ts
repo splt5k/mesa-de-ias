@@ -79,3 +79,15 @@ export const REPAIR_PROMPT = (errors: string[], kind: StageKind, actions: boolea
 export function narrativePrompt(reportJson: string): string {
   return `${COMMON.split('\n- Responda SOMENTE')[0]}\n\nVocê é o RELATOR. Com base EXCLUSIVAMENTE no quadro auditável abaixo (gerado deterministicamente pelo aplicativo), redija em português uma síntese narrativa curta (máx. 400 palavras) para o Presidente da Mesa: o que foi decidido, onde há divergência, riscos e o que verificar. Não invente fatos nem altere o quadro. Responda em texto/markdown (não JSON).\n\nQUADRO:\n${reportJson}`;
 }
+
+export function chatPrompt(p: { pauta: string; contextText: string; contextNotes: string[]; resourcesDigest: string; history: string; roundReplies?: string }): string {
+  const parts: string[] = [
+    `Você é um assistente em uma sala com outras IAs respondendo ao usuário.\nRegras:\n- NÃO use ferramentas, NÃO leia/escreva arquivos, NÃO execute comandos. Responda apenas com base na mensagem e no contexto fornecido aqui.\n- Responda em português do Brasil, em texto/markdown natural, direto e conciso (sem JSON, sem burocracia).\n- Se a mensagem for apenas uma saudação (ex.: "oi", "boa noite"), apenas cumprimente de volta de forma breve e pergunte como pode ajudar.\n- Se já houver respostas de outras IAs para esta mesma mensagem abaixo, NÃO repita o que já disseram: complemente, corrija, traga outro ângulo ou concorde de forma breve acrescentando valor.`
+  ];
+  if (p.history.trim()) parts.push(`\n=== HISTÓRICO RECENTE DA CONVERSA ===\n${p.history}`);
+  if (p.contextText.trim() || p.contextNotes.length) parts.push(`\n=== CONTEXTO ANEXADO ===\n${p.contextText}${p.contextNotes.length ? '\n' + p.contextNotes.map((n) => `(aviso) ${n}`).join('\n') : ''}`);
+  if (p.resourcesDigest.trim()) parts.push(`\n=== RECURSOS COMPARTILHADOS ===\n${p.resourcesDigest}`);
+  parts.push(`\n=== MENSAGEM DO USUÁRIO ===\n${p.pauta}`);
+  if (p.roundReplies?.trim()) parts.push(`\n=== RESPOSTAS DAS OUTRAS IAS NESTA RODADA ===\n${p.roundReplies}`);
+  return parts.join('\n');
+}

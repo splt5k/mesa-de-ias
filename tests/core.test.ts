@@ -98,6 +98,19 @@ describe('autenticação local e cofre', () => {
     expect(existsSync(join(cli, 'conversations'))).toBe(false);
     expect(existsSync(join(cli, 'bin'))).toBe(false);
   });
+  it('cofre ignora AppData/INetCache que o Windows cria no perfil isolado', () => {
+    const { p, auth } = mk();
+    auth.setup('Maria', 'segredo123');
+    const g = join(p.sessionRuntimeDir, 'gemini');
+    mkdirSync(join(g, 'AppData', 'Local', 'Microsoft', 'Windows', 'INetCache', 'Content.IE5'), { recursive: true });
+    writeFileSync(join(g, 'AppData', 'Local', 'lixo.bin'), 'z');
+    mkdirSync(join(g, '.gemini', 'antigravity-cli'), { recursive: true });
+    writeFileSync(join(g, '.gemini', 'antigravity-cli', 'token.json'), '{"t":1}');
+    auth.lock();
+    auth.unlock('segredo123');
+    expect(existsSync(join(g, '.gemini', 'antigravity-cli', 'token.json'))).toBe(true);
+    expect(existsSync(join(g, 'AppData'))).toBe(false);
+  });
   it('vault adulterado é rejeitado (GCM) e resíduo de fechamento abrupto é limpo', () => {
     const { p, auth } = mk();
     auth.setup('M', 'segredo123');

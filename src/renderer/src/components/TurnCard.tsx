@@ -53,62 +53,97 @@ function Acoes({ items }: { items: AcaoProposta[] }) {
 }
 
 function Structured({ turn }: { turn: Turn }) {
+  const [details, setDetails] = useState(false);
+  const [showRaw, setShowRaw] = useState(false);
   const e = turn.structured;
-  if (!e) return <p className="text-xs text-ink-faint">Sem estrutura reconhecida. Veja a resposta original.</p>;
+  if (!e) return turn.raw ? <Markdown text={turn.raw} /> : <p className="text-xs text-ink-faint">Sem resposta.</p>;
+
   if (isR1(e)) {
+    const extraCount = e.argumentos.length + e.premissas.length + e.riscos.length + e.duvidas.length;
     return (
       <>
-        <Sec title="Interpretação"><Markdown text={e.interpretacao} /></Sec>
-        <Sec title="Proposta"><Markdown text={e.proposta} /></Sec>
-        <Sec title="Argumentos"><Args items={e.argumentos} /></Sec>
-        {e.premissas.length > 0 && <Sec title="Premissas"><Bullets items={e.premissas} /></Sec>}
-        {e.riscos.length > 0 && <Sec title="Riscos" tone="text-warn"><Bullets items={e.riscos} /></Sec>}
-        {e.duvidas.length > 0 && <Sec title="Dúvidas"><Bullets items={e.duvidas} /></Sec>}
+        <Markdown text={e.proposta || e.interpretacao} />
         <Acoes items={e.acoes_propostas} />
+        {extraCount > 0 && (
+          <div className="mt-2.5 border-t border-line/60 pt-2">
+            <button type="button" className="text-xs text-ink-dim hover:text-ink" onClick={() => setDetails((v) => !v)}>
+              {details ? 'Ocultar detalhes' : `Ver detalhes (${e.argumentos.length} arg.${e.riscos.length ? ` · ${e.riscos.length} riscos` : ''}${e.duvidas.length ? ` · ${e.duvidas.length} dúvidas` : ''})`}
+            </button>
+            {details && (
+              <div className="mt-2 space-y-2.5">
+                {e.interpretacao && e.proposta && <Sec title="Interpretação"><Markdown text={e.interpretacao} /></Sec>}
+                {e.argumentos.length > 0 && <Sec title="Argumentos"><Args items={e.argumentos} /></Sec>}
+                {e.premissas.length > 0 && <Sec title="Premissas"><Bullets items={e.premissas} /></Sec>}
+                {e.riscos.length > 0 && <Sec title="Riscos" tone="text-warn"><Bullets items={e.riscos} /></Sec>}
+                {e.duvidas.length > 0 && <Sec title="Dúvidas"><Bullets items={e.duvidas} /></Sec>}
+                <button type="button" className="text-[11px] text-ink-faint hover:text-ink-dim" onClick={() => setShowRaw((v) => !v)}>
+                  {showRaw ? 'Ocultar JSON original' : 'Ver JSON original'}
+                </button>
+                {showRaw && <pre className="max-h-60 overflow-auto rounded bg-bg-1 p-2 font-mono text-[11px] text-ink-dim">{turn.raw}</pre>}
+              </div>
+            )}
+          </div>
+        )}
       </>
     );
   }
   if (isDebate(e)) {
+    const hasExtras = e.novos_riscos.length > 0 || e.pontos_sem_dados.length > 0;
     return (
       <>
-        {!e.trouxe_argumento_novo && <Notice tone="warn" className="mb-2">Sem argumento novo nesta rodada.</Notice>}
-        <Sec title="Interações">
-          {e.interacoes.length === 0 ? <p className="text-xs text-ink-faint">Nenhuma interação.</p> : (
-            <ul className="space-y-1.5">
-              {e.interacoes.map((i, k) => (
-                <li key={k} className="flex items-start gap-2 text-[13.5px] leading-snug">
-                  <span className="mt-px shrink-0 rounded bg-bg-4 px-1 font-mono text-[11px] text-ink-dim">{i.alvo_argumento_id}</span>
-                  <Badge tone={i.tipo === 'critica_advogado_diabo' ? 'devil' : i.tipo === 'contradicao' ? 'bad' : i.tipo === 'defesa' ? 'ok' : 'warn'} className="mt-px">{TIPO_INTERACAO[i.tipo]}</Badge>
-                  <span className="min-w-0">{i.texto}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Sec>
-        {e.novos_riscos.length > 0 && <Sec title="Novos riscos" tone="text-warn"><Bullets items={e.novos_riscos} /></Sec>}
-        {e.pontos_sem_dados.length > 0 && <Sec title="Pontos sem dados"><Bullets items={e.pontos_sem_dados} /></Sec>}
+        {!e.trouxe_argumento_novo && <p className="mb-2 text-xs text-warn">Sem argumento novo nesta rodada.</p>}
+        {e.interacoes.length === 0 ? <p className="text-xs text-ink-faint">Nenhuma interação.</p> : (
+          <ul className="space-y-2">
+            {e.interacoes.map((i, k) => (
+              <li key={k} className="text-[13.5px] leading-relaxed">
+                <div className="mb-0.5 flex items-center gap-1.5">
+                  <span className="rounded bg-bg-4 px-1 font-mono text-[10px] text-ink-dim">{i.alvo_argumento_id}</span>
+                  <Badge tone={i.tipo === 'critica_advogado_diabo' ? 'devil' : i.tipo === 'contradicao' ? 'bad' : i.tipo === 'defesa' ? 'ok' : 'warn'}>{TIPO_INTERACAO[i.tipo]}</Badge>
+                </div>
+                <p className="text-ink">{i.texto}</p>
+              </li>
+            ))}
+          </ul>
+        )}
         <Acoes items={e.acoes_propostas} />
+        {hasExtras && (
+          <div className="mt-2.5 border-t border-line/60 pt-2">
+            <button type="button" className="text-xs text-ink-dim hover:text-ink" onClick={() => setDetails((v) => !v)}>
+              {details ? 'Ocultar riscos e lacunas' : `Ver riscos (${e.novos_riscos.length}) e pontos sem dados (${e.pontos_sem_dados.length})`}
+            </button>
+            {details && (
+              <div className="mt-2 space-y-2">
+                {e.novos_riscos.length > 0 && <Sec title="Novos riscos" tone="text-warn"><Bullets items={e.novos_riscos} /></Sec>}
+                {e.pontos_sem_dados.length > 0 && <Sec title="Pontos sem dados"><Bullets items={e.pontos_sem_dados} /></Sec>}
+              </div>
+            )}
+          </div>
+        )}
       </>
     );
   }
   if (isRevisao(e)) {
     return (
       <>
-        <Sec title="Posição final"><Markdown text={e.posicao_final} /></Sec>
-        <Sec title="Mudança de opinião">
-          {e.mudou_de_opiniao ? (
-            <div className="space-y-1 text-[13.5px]">
-              <Badge tone="warn">Mudou de opinião</Badge>
-              <p><span className="text-ink-dim">Posição anterior revisada:</span> {e.posicao_anterior_revisada}</p>
-              <p><span className="text-ink-dim">Argumento motivador:</span> <span className="font-mono">{e.argumento_motivador_id}</span></p>
-            </div>
-          ) : <Badge tone="ok">Manteve a posição</Badge>}
-        </Sec>
-        <Sec title="Justificativa"><Markdown text={e.justificativa} /></Sec>
-        {e.concorda_com_participantes.length > 0 && <Sec title="Concorda com"><Bullets items={e.concorda_com_participantes} /></Sec>}
-        {e.divergencias_remanescentes.length > 0 && <Sec title="Divergências remanescentes" tone="text-bad"><Bullets items={e.divergencias_remanescentes} /></Sec>}
-        {e.incertezas.length > 0 && <Sec title="Incertezas"><Bullets items={e.incertezas} /></Sec>}
+        <div className="mb-2 flex items-center gap-2">
+          {e.mudou_de_opiniao ? <Badge tone="warn">Mudou de opinião ({e.argumento_motivador_id})</Badge> : <Badge tone="ok">Manteve a posição</Badge>}
+        </div>
+        <Markdown text={e.posicao_final} />
         <Acoes items={e.acoes_propostas} />
+        <div className="mt-2.5 border-t border-line/60 pt-2">
+          <button type="button" className="text-xs text-ink-dim hover:text-ink" onClick={() => setDetails((v) => !v)}>
+            {details ? 'Ocultar justificativa e divergências' : 'Ver justificativa e divergências'}
+          </button>
+          {details && (
+            <div className="mt-2 space-y-2">
+              {e.justificativa && <Sec title="Justificativa"><Markdown text={e.justificativa} /></Sec>}
+              {e.mudou_de_opiniao && e.posicao_anterior_revisada && <Sec title="Posição anterior"><p className="text-xs text-ink-dim">{e.posicao_anterior_revisada}</p></Sec>}
+              {e.concorda_com_participantes.length > 0 && <Sec title="Concorda com"><Bullets items={e.concorda_com_participantes} /></Sec>}
+              {e.divergencias_remanescentes.length > 0 && <Sec title="Divergências" tone="text-bad"><Bullets items={e.divergencias_remanescentes} /></Sec>}
+              {e.incertezas.length > 0 && <Sec title="Incertezas"><Bullets items={e.incertezas} /></Sec>}
+            </div>
+          )}
+        </div>
       </>
     );
   }
@@ -116,35 +151,35 @@ function Structured({ turn }: { turn: Turn }) {
 }
 
 export const TurnCard = memo(function TurnCard({ turn }: { turn: Turn }) {
-  const [tab, setTab] = useState<'estruturado' | 'bruto'>(turn.structured ? 'estruturado' : 'bruto');
+  const isChat = turn.kind === 'chat';
   const devil = turn.role === 'Advogado do Diabo';
   const failed = turn.status !== 'ok';
   const copy = (): void => {
-    const text = tab === 'estruturado' && turn.structured ? structuredToMarkdown(turn.structured) : turn.raw;
+    const text = !isChat && turn.structured ? structuredToMarkdown(turn.structured) : turn.raw;
     void copyText(text, 'Resposta copiada.');
   };
 
   return (
     <article className={`rounded-lg border bg-bg-2 ${devil ? 'border-devil/50' : failed ? 'border-bad/50' : 'border-line'}`}>
-      <header className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-3 py-2">
+      <header className="flex items-center gap-2 border-b border-line/70 px-3 py-1.5">
         <ProviderBadge provider={turn.provider} />
-        {turn.model && <span className="font-mono text-[11px] text-ink-dim">{turn.model}</span>}
-        <span className="text-sm font-medium">{turn.label}</span>
-        <Badge tone={roleTone(turn.role)}>{turn.role}</Badge>
-        <span className="text-[11px] text-ink-faint">
-          Etapa {turn.stage}{turn.round > 0 ? ` · Rodada ${turn.round}` : ''} · {fmtDuration(turn.durationMs)}
-        </span>
+        {!isChat && devil && <Badge tone={roleTone(turn.role)}>{turn.role}</Badge>}
+        {!isChat && !devil && <span className="text-[11px] text-ink-faint">{turn.role}</span>}
         {failed && <Badge tone="bad">{turn.status === 'timeout' ? 'Tempo esgotado' : turn.status === 'cancelado' ? 'Cancelado' : 'Erro'}</Badge>}
-        <span className="ml-auto flex items-center gap-1">
-          <Tabs tabs={[{ id: 'estruturado' as const, label: 'Estruturado' }, { id: 'bruto' as const, label: 'Resposta original' }]} value={tab} onChange={setTab} />
+        <span className="ml-auto flex items-center gap-2">
+          <span className="text-[11px] text-ink-faint">{fmtDuration(turn.durationMs)}</span>
           <IconButton icon="copy" label="Copiar" onClick={copy} />
         </span>
       </header>
-      <div className="px-3 py-3">
+      <div className="px-3.5 py-3">
         {turn.error && <Notice tone="bad" className="mb-2">{turn.error}</Notice>}
-        {turn.parseWarning && <Notice tone="warn" className="mb-2"><span className="font-medium">Aviso de leitura:</span> {turn.parseWarning}</Notice>}
+        {turn.parseWarning && <Notice tone="warn" className="mb-2">{turn.parseWarning}</Notice>}
         {turn.imageNotice && <Notice tone="neutral" className="mb-2">{turn.imageNotice}</Notice>}
-        {tab === 'estruturado' ? <Structured turn={turn} /> : turn.raw ? <Markdown text={turn.raw} /> : <p className="text-xs text-ink-faint">Sem resposta.</p>}
+        {isChat ? (
+          turn.raw ? <Markdown text={turn.raw} /> : <p className="text-xs text-ink-faint">Sem resposta.</p>
+        ) : (
+          <Structured turn={turn} />
+        )}
       </div>
     </article>
   );

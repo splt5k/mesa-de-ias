@@ -52,7 +52,8 @@ export type MeetingState =
   | 'Encerrada com falha parcial';
 
 export type Stage = 1 | 2 | 3 | 4 | 5 | 6;
-export type Role = 'Analista' | 'Debatedor' | 'Advogado do Diabo' | 'Revisor';
+export type Role = 'Analista' | 'Debatedor' | 'Advogado do Diabo' | 'Revisor' | 'Resposta';
+export type CycleMode = 'debate' | 'rapido';
 export type ParticipantRuntimeState = 'Aguardando' | 'Analisando' | 'Respondido' | 'Erro/Timeout';
 
 export interface ParticipantConfig {
@@ -196,7 +197,7 @@ export interface EstruturaRevisao {
   acoes_propostas: AcaoProposta[];
 }
 export type Estrutura = EstruturaR1 | EstruturaDebate | EstruturaRevisao;
-export type StageKind = 'analise' | 'debate' | 'advogado' | 'revisao';
+export type StageKind = 'analise' | 'debate' | 'advogado' | 'revisao' | 'chat';
 
 export interface Turn {
   id: string;
