@@ -131,6 +131,9 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file:') && !url.startsWith('http://localhost')) e.preventDefault(); });
+  win.webContents.on('render-process-gone', (_e, details) => {
+    if (details.reason !== 'clean-exit' && win && !win.isDestroyed()) win.reload();
+  });
   const saveBounds = () => {
     if (!win || win.isDestroyed() || !core.isUnlocked()) return;
     const maximized = win.isMaximized();

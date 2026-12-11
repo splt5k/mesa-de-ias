@@ -10,11 +10,15 @@ const KEYWORDS = new Set((
 
 const HASH_COMMENT = new Set(['py', 'python', 'sh', 'bash', 'shell', 'zsh', 'yaml', 'yml', 'toml', 'ps1', 'powershell', 'dockerfile', 'ruby', 'rb', 'conf', 'ini']);
 
+const RE_HASH = /(#[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_]\w*)/g;
+const RE_SQL = /(--[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_]\w*)/g;
+const RE_C = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_]\w*)/g;
+
 export function highlight(code: string, lang: string): Token[] {
-  const l = lang.toLowerCase();
+  const l = (lang || '').toLowerCase();
   if (code.length > 20_000) return [{ text: code, cls: '' }];
-  const comment = HASH_COMMENT.has(l) ? '#[^\n]*' : l === 'sql' ? '--[^\n]*' : '//[^\n]*|/\*[\s\S]*?\*/';
-  const re = new RegExp(`(${comment})|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\`(?:\\.|[^\`\\])*\`)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_][\w]*)`, 'g');
+  const re = HASH_COMMENT.has(l) ? RE_HASH : l === 'sql' ? RE_SQL : RE_C;
+  re.lastIndex = 0;
   const out: Token[] = [];
   let last = 0;
   let m: RegExpExecArray | null;

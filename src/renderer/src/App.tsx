@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Component, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { AuthGate } from './components/AuthGate';
 import { Logo } from './components/Logo';
 import { ToastHost } from './components/ToastHost';
@@ -7,6 +7,34 @@ import { useMesaEvent } from './lib/hooks';
 import { appendChunk } from './lib/terminal';
 import { toast } from './lib/toast';
 import type { AppState } from './lib/types';
+
+class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+          <Logo size={48} />
+          <h1 className="text-base font-semibold text-bad">Erro ao renderizar a interface</h1>
+          <pre className="max-h-48 max-w-xl overflow-auto rounded-lg border border-bad/40 bg-bg-2 p-3 text-left font-mono text-xs text-ink-dim">
+            {this.state.error.message}
+          </pre>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-lg bg-brand px-4 py-1.5 text-xs font-medium text-white hover:opacity-90"
+          >
+            Recarregar tela
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export function App() {
   if (!hasMesa()) {
@@ -18,7 +46,7 @@ export function App() {
       </div>
     );
   }
-  return <Root />;
+  return <ErrorBoundary><Root /></ErrorBoundary>;
 }
 
 function Root() {
