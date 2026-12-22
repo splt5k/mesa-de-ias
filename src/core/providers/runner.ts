@@ -10,6 +10,8 @@ export interface RunOptions {
   signal?: AbortSignal;
   onData?: (stream: 'stdout' | 'stderr', text: string) => void;
   maxBuffer?: number;
+  executionId?: number;
+  isValidExecution?: () => boolean;
 }
 
 export interface RunResult {
@@ -74,7 +76,11 @@ export function runProcess(opts: RunOptions): Promise<RunResult> {
       resolve({ stdout, stderr, exitCode: code, timedOut, cancelled, spawnError });
     };
     const onAbort = () => {
+      if (cancelled || settled) return;
       cancelled = true;
+      try { child.stdin?.destroy(); } catch { /* ignora */ }
+      try { child.stdout?.destroy(); } catch { /* ignora */ }
+      try { child.stderr?.destroy(); } catch { /* ignora */ }
       killTree(child.pid);
     };
     const timer = opts.timeoutMs
@@ -90,10 +96,12 @@ export function runProcess(opts: RunOptions): Promise<RunResult> {
     child.stdout?.setEncoding('utf8');
     child.stderr?.setEncoding('utf8');
     child.stdout?.on('data', (d: string) => {
+      if (cancelled || (opts.isValidExecution && !opts.isValidExecution())) return;
       if (stdout.length < max) stdout += d;
       opts.onData?.('stdout', d);
     });
     child.stderr?.on('data', (d: string) => {
+      if (cancelled || (opts.isValidExecution && !opts.isValidExecution())) return;
       if (stderr.length < max) stderr += d;
       opts.onData?.('stderr', d);
     });

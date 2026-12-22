@@ -1,13 +1,10 @@
-import { useState } from 'react';
 import { api, errMsg } from '../lib/api';
-import { CONNECTION_LABEL, CONNECTION_TONE, roleTone } from '../lib/format';
+import { PROVIDER_COLOR } from '../lib/format';
 import { toast } from '../lib/toast';
-import type { Effort, MeetingDetail, ParticipantConfig, ParticipantRuntimeState, ProviderInfo } from '../lib/types';
-import { Icon } from './Icon';
-import { Badge, IconButton, Notice, ProviderBadge, Toggle, inputCls } from './ui';
+import type { Effort, MeetingDetail, ParticipantConfig, ProviderId, ProviderInfo } from '../lib/types';
 
-const RUNTIME_TONE = { 'Aguardando': 'neutral', 'Analisando': 'brand', 'Respondido': 'ok', 'Erro/Timeout': 'bad' } as const;
 const EFFORT_LABEL: Record<Effort, string> = { low: 'Baixo', medium: 'Médio', high: 'Alto', xhigh: 'Muito alto', max: 'Máximo' };
+const INITIALS: Record<ProviderId, string> = { claude: 'C', codex: 'X', gemini: 'G' };
 
 interface Props {
   detail: MeetingDetail;
@@ -28,125 +25,99 @@ export function Participants({ detail, providers, onOpenConnections }: Props) {
   };
 
   return (
-    <section className="border-b border-line bg-bg-1 px-3 py-1.5" aria-label="Participantes">
-      <div className="flex flex-wrap items-center gap-2">
+    <section className="border-b border-line/70 bg-bg-1/80 px-4 py-1.5" aria-label="Participantes">
+      <div className="mx-auto flex w-full max-w-[860px] flex-wrap items-center gap-x-3 gap-y-1.5">
         {meeting.participants.map((p) => {
           const info = providers.find((x) => x.id === p.provider);
           const rt = run.participants.find((x) => x.provider === p.provider);
           const connected = info?.state === 'conectado';
           const thinking = rt?.state === 'Analisando';
+          const hasError = rt?.state === 'Erro/Timeout';
           const models = info?.prefs.models ?? [];
           const hasCustom = Boolean(p.model && !models.includes(p.model));
+          const initial = INITIALS[p.provider] ?? p.provider.charAt(0).toUpperCase();
+          const dotCls = thinking
+            ? 'dot-live bg-brand'
+            : hasError
+              ? 'bg-bad'
+              : !p.enabled
+                ? 'bg-ink-faint/60'
+                : connected
+                  ? 'bg-ok'
+                  : 'bg-warn';
+          const statusTitle = thinking
+            ? 'Analisando'
+            : hasError
+              ? 'Erro ou timeout'
+              : !connected
+                ? 'Provedor não conectado'
+                : p.enabled
+                  ? 'Ativo nesta sala - clique para desativar'
+                  : 'Inativo nesta sala - clique para ativar';
+
           return (
             <div
               key={p.provider}
-              className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs transition-colors ${
-                p.enabled ? 'border-line bg-bg-2 text-ink' : 'border-line/50 bg-bg-1 text-ink-faint opacity-60'
-              }`}
+              className={`flex items-center gap-1.5 rounded-full px-1 py-0.5 text-xs transition-opacity ${p.enabled ? 'text-ink' : 'text-ink-faint opacity-55'}`}
             >
               <button
                 type="button"
                 onClick={() => patchOne(p.provider, { enabled: !p.enabled })}
-                title={connected ? (p.enabled ? 'Desativar nesta sala' : 'Ativar nesta sala') : 'Provedor não conectado'}
-                className="flex items-center gap-1.5 font-medium hover:text-brand"
+                title={statusTitle}
+                className="flex items-center gap-1.5 rounded-full pr-1 hover:text-white"
               >
-                <span className={`h-2 w-2 rounded-full ${thinking ? 'dot-live bg-brand' : connected ? (p.enabled ? 'bg-ok' : 'bg-ink-faint') : 'bg-warn'}`} />
-                <span>{info?.label ?? p.provider}</span>
+                <span
+                  className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line bg-bg-2 text-[11px] font-semibold"
+                  style={{ color: p.enabled ? PROVIDER_COLOR[p.provider] : undefined }}
+                >
+                  {initial}
+                  <span className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-bg-1 ${dotCls}`} />
+                </span>
+                <span className="font-medium">{info?.label ?? p.provider}</span>
               </button>
+
               {p.enabled && (
-                <>
+                <div className="flex items-center gap-1">
                   <select
                     aria-label={`Modelo de ${info?.label ?? p.provider}`}
-                    className="rounded-lg border border-line bg-bg-1 px-1.5 py-0.5 text-[11px] text-ink focus:border-brand focus:outline-none"
+                    className="max-w-[140px] rounded bg-transparent px-1 py-0.5 text-[11px] text-ink-dim hover:bg-bg-2 hover:text-ink focus:bg-bg-2 focus:text-ink focus:outline-none"
                     value={p.model}
                     onChange={(e) => patchOne(p.provider, { model: e.target.value })}
                   >
-                    <option value="">Modelo: Padrão</option>
-                    {hasCustom && <option value={p.model}>{p.model}</option>}
-                    {models.map((m) => <option key={m} value={m}>{m}</option>)}
+                    <option value="" className="bg-bg-1 text-ink">Modelo padrão</option>
+                    {hasCustom && <option value={p.model} className="bg-bg-1 text-ink">{p.model}</option>}
+                    {models.map((m) => <option key={m} value={m} className="bg-bg-1 text-ink">{m}</option>)}
                   </select>
                   {info?.capabilities.effort && (
                     <select
                       aria-label={`Esforço de ${info?.label ?? p.provider}`}
-                      className="rounded-lg border border-line bg-bg-1 px-1.5 py-0.5 text-[11px] text-ink focus:border-brand focus:outline-none"
+                      className="rounded bg-transparent px-1 py-0.5 text-[11px] text-ink-faint hover:bg-bg-2 hover:text-ink focus:bg-bg-2 focus:text-ink focus:outline-none"
                       value={p.effort}
                       onChange={(e) => patchOne(p.provider, { effort: e.target.value as Effort | '' })}
                     >
-                      <option value="">Esforço: Padrão</option>
-                      {info.capabilities.efforts.map((ef) => <option key={ef} value={ef}>{EFFORT_LABEL[ef]}</option>)}
+                      <option value="" className="bg-bg-1 text-ink">Esforço</option>
+                      {info.capabilities.efforts.map((ef) => <option key={ef} value={ef} className="bg-bg-1 text-ink">{EFFORT_LABEL[ef]}</option>)}
                     </select>
                   )}
-                </>
+                </div>
               )}
+
               {p.enabled && !connected && (
-                <button type="button" className="text-[11px] text-warn underline" onClick={onOpenConnections}>conectar</button>
+                <button type="button" className="text-[11px] text-warn hover:underline" onClick={onOpenConnections}>conectar</button>
               )}
             </div>
           );
         })}
+
         {active.length === 0 && <span className="text-xs text-bad">Ative ao menos uma IA</span>}
-        <button type="button" className="ml-auto text-xs text-ink-dim underline-offset-2 hover:text-ink hover:underline" onClick={onOpenConnections}>Conexões</button>
+        <button
+          type="button"
+          className="ml-auto text-[11px] text-ink-faint transition-colors hover:text-ink"
+          onClick={onOpenConnections}
+        >
+          Conexões
+        </button>
       </div>
     </section>
-  );
-}
-
-function ParticipantRow({ p, info, rtState, rtRole, onPatch, onOpenConnections }: {
-  p: ParticipantConfig; info?: ProviderInfo; rtState?: ParticipantRuntimeState; rtRole: string;
-  onPatch: (patch: Partial<ParticipantConfig>) => void; onOpenConnections: () => void;
-}) {
-  const [model, setModel] = useState(p.model);
-  const [lastModel, setLastModel] = useState(p.model);
-  if (p.model !== lastModel) { setLastModel(p.model); setModel(p.model); }
-  const catalog = info?.prefs.models ?? [];
-  const listId = `models-${p.provider}`;
-  const commit = (): void => { if (model !== p.model) onPatch({ model: model.trim() }); };
-  const state = info?.state;
-
-  return (
-    <div className={`rounded-md border bg-bg-2 p-2.5 ${p.enabled ? 'border-line' : 'border-line opacity-60'}`}>
-      <div className="flex items-center gap-2">
-        <ProviderBadge provider={p.provider} />
-        <span className="truncate text-[11px] text-ink-faint">{p.label}</span>
-        <span className="ml-auto"><Toggle checked={p.enabled} onChange={(v) => onPatch({ enabled: v })} label={`${p.enabled ? 'Desativar' : 'Ativar'} participante`} /></span>
-      </div>
-      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-        {state ? <Badge tone={CONNECTION_TONE[state]}>{CONNECTION_LABEL[state]}</Badge> : <Badge>Estado desconhecido</Badge>}
-        {info?.account && <span className="truncate text-[11px] text-ink-dim" title={info.account}>{info.account}</span>}
-        {p.enabled && state && state !== 'conectado' && (
-          <button type="button" className="text-[11px] text-warn underline underline-offset-2" onClick={onOpenConnections}>conectar</button>
-        )}
-      </div>
-      <div className="mt-2 grid grid-cols-2 gap-2">
-        <label className="block">
-          <span className="mb-0.5 block text-[11px] text-ink-faint">Modelo</span>
-          <input
-            className={`${inputCls} !py-1 !text-xs`} list={listId} value={model} placeholder="Padrão da CLI"
-            onChange={(e) => setModel(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
-          />
-          <datalist id={listId}>{catalog.map((m) => <option key={m} value={m} />)}</datalist>
-        </label>
-        <div>
-          <span className="mb-0.5 block text-[11px] text-ink-faint">Esforço</span>
-          {info?.capabilities.effort ? (
-            <select className={`${inputCls} !py-1 !text-xs`} value={p.effort} onChange={(e) => onPatch({ effort: e.target.value as Effort | '' })}>
-              <option value="">Padrão</option>
-              {info.capabilities.efforts.map((ef) => <option key={ef} value={ef}>{EFFORT_LABEL[ef]}</option>)}
-            </select>
-          ) : (
-            <p className="flex items-start gap-1 py-1 text-[11px] leading-tight text-warn"><Icon name="alert" size={12} className="mt-px shrink-0" /> Esforço não suportado por esta CLI.</p>
-          )}
-        </div>
-      </div>
-      <div className="mt-2 flex items-center gap-1.5">
-        {p.enabled && (
-          <Badge tone={rtState ? RUNTIME_TONE[rtState] : 'neutral'}>
-            {rtState === 'Analisando' && <span className="dot-live h-1.5 w-1.5 rounded-full bg-brand" />}
-            {rtState ?? 'Aguardando'}
-          </Badge>
-        )}
-        {rtRole && <Badge tone={roleTone(rtRole as never)}>{rtRole}</Badge>}
-      </div>
-    </div>
   );
 }

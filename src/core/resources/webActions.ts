@@ -39,3 +39,55 @@ export function buildWebScript(a: AcaoProposta): string {
 }
 
 export const EXTRACT_PAGE_SCRIPT = `(() => ({ title: document.title, url: location.href, text: (document.body ? document.body.innerText : '').replace(/\\n{3,}/g, '\\n\\n').slice(0, 30000), selection: String(window.getSelection ? window.getSelection() : '') }))()`;
+
+/** Executa uma acao web com timeout e cancelamento via AbortSignal, descartando resultado tardio. */
+export function runWithAbort<T>(fn: () => Promise<T>, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<T> {
+  const timeoutMs = opts.timeoutMs ?? 30_000;
+  const signal = opts.signal;
+  if (signal?.aborted) return Promise.reject(new Error('Acao web cancelada.'));
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('Acao web cancelada.'));
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`Acao web excedeu ${Math.round(timeoutMs / 1000)}s.`));
+    }, timeoutMs);
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    let promise: Promise<T>;
+    try {
+      promise = Promise.resolve(fn());
+    } catch (e) {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(e);
+      }
+      return;
+    }
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+    );
+  });
+}

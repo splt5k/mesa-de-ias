@@ -52,3 +52,86 @@ export function structuredToMarkdown(e: Estrutura): string {
     list('Ações propostas', e.acoes_propostas.map((a) => `${TIPO_ACAO[a.tipo]}: ${acaoResumo(a)}`))
   ].join('\n').trim();
 }
+
+export interface ProgressiveVerdict {
+  hasSections: boolean;
+  verdict: string;
+  command: string;
+  verification: string;
+  details: string;
+}
+
+type VerdictSectionKey = 'verdict' | 'command' | 'verification' | 'details';
+
+function matchVerdictSection(line: string): VerdictSectionKey | null {
+  const m = line.match(/^\s{0,3}#{1,3}\s+(.+?)\s*$/);
+  if (!m) return null;
+  const normalized = m[1]
+    .replace(/[*_`:]+/g, '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (normalized === 'veredito') return 'verdict';
+  if (normalized === 'comando') return 'command';
+  if (normalized === 'verificacao') return 'verification';
+  if (normalized === 'detalhes') return 'details';
+  return null;
+}
+
+export function parseProgressiveVerdict(markdown: string): ProgressiveVerdict {
+  const lines = markdown.split(/\r?\n/);
+  const buckets: Record<VerdictSectionKey, string[]> = {
+    verdict: [],
+    command: [],
+    verification: [],
+    details: []
+  };
+  const preamble: string[] = [];
+  let current: VerdictSectionKey | null = null;
+  let hasSections = false;
+  let inFence = false;
+
+  for (const line of lines) {
+    if (/^\s{0,3}(```|~~~)/.test(line)) {
+      inFence = !inFence;
+    }
+    if (!inFence) {
+      const section = matchVerdictSection(line);
+      if (section) {
+        current = section;
+        hasSections = true;
+        continue;
+      }
+    }
+    if (current) {
+      buckets[current].push(line);
+    } else {
+      preamble.push(line);
+    }
+  }
+
+  if (!hasSections) {
+    return {
+      hasSections: false,
+      verdict: '',
+      command: '',
+      verification: '',
+      details: markdown.trim()
+    };
+  }
+
+  const preambleText = preamble.join('\n').trim();
+  const detailsText = buckets.details.join('\n').trim();
+  const details = preambleText
+    ? (detailsText ? `${preambleText}\n\n${detailsText}` : preambleText)
+    : detailsText;
+
+  return {
+    hasSections: true,
+    verdict: buckets.verdict.join('\n').trim(),
+    command: buckets.command.join('\n').trim(),
+    verification: buckets.verification.join('\n').trim(),
+    details
+  };
+}

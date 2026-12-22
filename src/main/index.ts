@@ -123,6 +123,16 @@ function createWindow() {
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
   });
   win.removeMenu();
+  const isAppOrigin = (url: string) => !url || url.startsWith('file://') || url.startsWith('http://localhost') || url.startsWith('http://127.0.0.1');
+  win.webContents.session.setPermissionRequestHandler((wc, permission, callback) => {
+    const url = wc?.getURL?.() || '';
+    if ((permission === 'media' || permission === 'mediaKeySystem') && isAppOrigin(url)) return callback(true);
+    callback(permission === 'clipboard-read' && isAppOrigin(url));
+  });
+  win.webContents.session.setPermissionCheckHandler((_wc, permission, requestingOrigin) => {
+    if (permission === 'media' && isAppOrigin(requestingOrigin)) return true;
+    return false;
+  });
   if (saved.maximized) win.maximize();
   win.once('ready-to-show', () => win?.show());
   win.webContents.on('before-input-event', () => { lastActivity = Date.now(); });

@@ -40,7 +40,38 @@ export interface TurnUsage {
   outputTokens?: number;
   totalTokens?: number;
   costUsd?: number;
+  estimated?: boolean;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
 }
+
+export interface PromptBlockMetric {
+  bytes: number;
+  estimatedTokens: number;
+}
+
+export interface PromptBreakdown {
+  rules: PromptBlockMetric;
+  manifest: PromptBlockMetric;
+  executiveState: PromptBlockMetric;
+  history: PromptBlockMetric;
+  deltaDigest: PromptBlockMetric;
+  question: PromptBlockMetric;
+  totalBytes: number;
+  totalEstimatedTokens: number;
+  prefixHash: string;
+}
+
+export type ExecutionState =
+  | 'idle'
+  | 'running'
+  | 'stopping'
+  | 'cancelRequested'
+  | 'stopped'
+  | 'unknownRemote'
+  | 'interrupted'
+  | 'done'
+  | 'error';
 
 export interface ProviderInfo {
   id: ProviderId;
@@ -67,8 +98,8 @@ export type MeetingState =
   | 'Encerrada com falha parcial';
 
 export type Stage = 1 | 2 | 3 | 4 | 5 | 6;
-export type Role = 'Analista' | 'Debatedor' | 'Advogado do Diabo' | 'Revisor' | 'Resposta';
-export type CycleMode = 'debate' | 'rapido';
+export type Role = 'Analista' | 'Debatedor' | 'Advogado do Diabo' | 'Revisor' | 'Resposta' | 'Revisor de Risco';
+export type CycleMode = 'rapido' | 'duplo' | 'debate';
 export type ParticipantRuntimeState = 'Aguardando' | 'Analisando' | 'Respondido' | 'Erro/Timeout';
 
 export interface ParticipantConfig {
@@ -87,9 +118,36 @@ export interface MeetingLimits {
   contextCharBudget: number; // por participante, na rodada 1
   attachmentsMaxMb: number;
   maxFileKb: number;
+  tokenBudgetPerCycle?: number; // 0 ou undefined = sem limite
+  riskPatchMaxLines?: number; // padrao 40
 }
 
 export type PermissionMode = 'somente_leitura' | 'acao_autorizada';
+
+export interface BranchInfo {
+  id: string;
+  name: string;
+  parentBranchId: string | null;
+  forkCheckpointId: string | null;
+  createdAt: string;
+  archived?: boolean;
+}
+
+export interface Checkpoint {
+  id: string;
+  parentId: string | null;
+  branchId: string;
+  cycle: number;
+  eventId: string;
+  userMsg: string;
+  contextHash: string;
+  providerSessionIds: Partial<Record<ProviderId, { sessionId: string; dirty?: boolean }>>;
+  actionIds: string[];
+  status: 'running' | 'stopping' | 'stopped' | 'interrupted' | 'done' | 'error';
+  gitSnapshot?: string;
+  schemaVersion: number;
+  createdAt: string;
+}
 
 export interface Meeting {
   id: string;
@@ -109,6 +167,10 @@ export interface Meeting {
   cycleCount: number;
   draft: string;
   closeReason: string;
+  schemaVersion?: number;
+  activeBranchId?: string;
+  stateVersion?: number;
+  branches?: BranchInfo[];
 }
 
 export interface MeetingSummary {
@@ -213,7 +275,7 @@ export interface EstruturaRevisao {
   acoes_propostas: AcaoProposta[];
 }
 export type Estrutura = EstruturaR1 | EstruturaDebate | EstruturaRevisao;
-export type StageKind = 'analise' | 'debate' | 'advogado' | 'revisao' | 'chat';
+export type StageKind = 'analise' | 'debate' | 'advogado' | 'revisao' | 'chat' | 'duplo';
 
 export interface Turn {
   id: string;
@@ -227,7 +289,7 @@ export interface Turn {
   model: string;
   label: string;
   role: Role;
-  status: 'ok' | 'erro' | 'timeout' | 'cancelado';
+  status: 'ok' | 'erro' | 'timeout' | 'cancelado' | 'interrompido';
   error: string;
   raw: string;
   structured: Estrutura | null;
@@ -237,6 +299,16 @@ export interface Turn {
   sentFiles: SentFile[];
   imageNotice: string;
   usage?: TurnUsage;
+  branchId?: string;
+  checkpointId?: string;
+  executionId?: number;
+  partial?: boolean;
+  excludedFromContext?: boolean;
+  promptBreakdown?: PromptBreakdown;
+  riskEscalated?: boolean;
+  riskReason?: string;
+  suggestMesa?: { estimatedTokens: number; reason: string };
+  canExpandContext?: { estimatedTokens: number };
 }
 
 export interface ChairEvent {
@@ -247,6 +319,8 @@ export interface ChairEvent {
   text: string;
   at: string;
   attachments: string[]; // nomes
+  branchId?: string;
+  checkpointId?: string;
 }
 
 export interface StageEvent {
@@ -257,6 +331,8 @@ export interface StageEvent {
   round: number;
   text: string;
   at: string;
+  branchId?: string;
+  checkpointId?: string;
 }
 
 export interface ReportEvent {
@@ -266,6 +342,8 @@ export interface ReportEvent {
   at: string;
   report: AuditReport;
   narrative: { by: string; text: string } | null;
+  branchId?: string;
+  checkpointId?: string;
 }
 
 export type MeetingEvent = Turn | ChairEvent | StageEvent | ReportEvent;
@@ -317,6 +395,32 @@ export interface ActionRecord {
   afterHash?: string;
   /** arquivo criado pela ação (rollback = apagar) */
   createdPath?: string;
+  checkpointId?: string;
+  branchId?: string;
+  preHash?: string;
+  postApplyHash?: string;
+  preImageSha?: string;
+  snapshotSkippedReason?: string;
+  gitSnapshot?: string;
+  reversible?: boolean;
+  suggestedInverseCommand?: string;
+}
+
+export interface RollbackConflict {
+  actionId: string;
+  path: string;
+  reason: 'diverged' | 'locked' | 'missing' | 'manual_only';
+  baseContent?: string;
+  expectedContent?: string;
+  currentContent?: string;
+}
+
+export interface RollbackResult {
+  ok: boolean;
+  reverted: string[];
+  conflicts: RollbackConflict[];
+  skipped: string[];
+  method: 'git' | 'sha256' | 'none';
 }
 export interface DiffLine { op: ' ' | '+' | '-'; text: string }
 export interface ActionPreview {
@@ -351,6 +455,44 @@ export interface RunSnapshot {
   cycle: number;
   startedAt: string;
   participants: { label: string; provider: ProviderId; state: ParticipantRuntimeState; role: Role | ''; elapsedMs: number }[];
+  executionId?: number;
+  state?: ExecutionState;
+  branchId?: string;
+  stateVersion?: number;
+  stoppedCanResume?: boolean;
+  stoppedResumeUntil?: number;
+  interruptedProviders?: ProviderId[];
+  budgetPaused?: { stage: string; estimatedTokens: number; limitTokens: number };
+}
+
+export interface WorkspaceMemory {
+  workspaceRoot: string;
+  stack: string[];
+  keyPaths: string[];
+  servers: string[];
+  notes: string[];
+  updatedAt: string;
+}
+
+export interface Playbook {
+  id: string;
+  title: string;
+  description: string;
+  category: 'servico' | 'disco' | 'build' | 'custom';
+  prompt: string;
+  builtin?: boolean;
+}
+
+export interface StreamChunkEvent {
+  meetingId: string;
+  executionId: number;
+  branchId: string;
+  stateVersion: number;
+  turnId: string;
+  provider: ProviderId;
+  label: string;
+  text: string;
+  done?: boolean;
 }
 
 export interface MeetingDetail {
@@ -360,6 +502,11 @@ export interface MeetingDetail {
   actions: ActionRecord[];
   log: ChangeLogEntry[];
   run: RunSnapshot;
+  checkpoints?: Checkpoint[];
+  branches?: BranchInfo[];
+  activeBranchId?: string;
+  stateVersion?: number;
+  workspaceMemory?: WorkspaceMemory | null;
 }
 
 // ---------- Configurações ----------
@@ -394,7 +541,13 @@ export interface TerminalChunk {
 export interface WebTabInfo { id: number; title: string; url: string; loading: boolean; canBack: boolean; canForward: boolean }
 export interface WebState { tabs: WebTabInfo[]; active: number }
 
-export interface SshStatus { connected: boolean; host: string; username: string }
+export interface SshStatus {
+  connected: boolean;
+  host: string;
+  username: string;
+  remoteShell?: 'posix' | 'windows' | 'unknown';
+  cancelable?: boolean;
+}
 
 export interface NewMeetingInput {
   name: string;
@@ -409,5 +562,7 @@ export const DEFAULT_LIMITS: MeetingLimits = {
   cycleTimeoutSec: 3600,
   contextCharBudget: 120_000,
   attachmentsMaxMb: 200,
-  maxFileKb: 512
+  maxFileKb: 512,
+  tokenBudgetPerCycle: 0,
+  riskPatchMaxLines: 40
 };

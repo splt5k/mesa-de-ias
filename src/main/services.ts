@@ -5,8 +5,8 @@ import { randomUUID } from 'node:crypto';
 import {
   PROVIDER_IDS, PROVIDER_LABEL,
   type ActionRecord, type AppSettings, type AppState, type ChangeLogEntry, type ContextItem, type CycleMode, type Meeting, type MeetingDetail, type MeetingEvent,
-  type MeetingSummary, type NewMeetingInput, type ProviderId, type ProviderInfo, type ProviderPrefs, type ReportEvent, type RunSnapshot, type ScanResult,
-  type SshStatus, type TerminalChunk, type AcaoProposta
+  type MeetingSummary, type NewMeetingInput, type Playbook, type ProviderId, type ProviderInfo, type ProviderPrefs, type ReportEvent, type RollbackResult,
+  type RunSnapshot, type ScanResult, type SshStatus, type TerminalChunk, type Turn, type WorkspaceMemory, type AcaoProposta
 } from '../shared/types';
 import type { MesaEvents, PastedAttachment, Result, SshCreds } from '../shared/api';
 import type { PortablePaths } from '../core/storage/paths';
@@ -18,18 +18,23 @@ import { prepareCli } from '../core/providers/prepare';
 import { ADAPTERS } from '../core/providers/adapters';
 import { killAllChildren } from '../core/providers/runner';
 import { DebateRun, generateNarrative } from '../core/debate/engine';
-import { buildContext, estimateContext } from '../core/context/store';
-import { scanFolder } from '../core/context/scanner';
+import { buildContext, contextHash, estimateContext } from '../core/context/store';
+import { buildWorkspaceManifest, scanFolder } from '../core/context/scanner';
+import { WorkspaceMemoryStore } from '../core/context/workspaceMemory';
+import { PlaybookStore } from '../core/debate/playbooks';
+import { buildExecutiveState, formatExecutiveState } from '../core/debate/convergence';
+import { createGitSnapshot, isGitRepo } from '../core/actions/rollback';
 import { listWorkspace } from '../core/resources/workspace';
 import { SshSession } from '../core/resources/ssh';
 import { reportToMarkdown } from '../core/debate/report';
 import { buildConversationPdfHtml } from '../core/meetings/pdfHtml';
 import { redact } from '../core/logging/redact';
 import type { ActionExecutors } from '../core/actions/manager';
+import { triggerWindowsVoiceTyping } from './dictation';
 
 export interface WebBridge {
   extractPage(): Promise<{ title: string; url: string; text: string; selection: string; screenshotBase64: string } | null>;
-  runAction(a: AcaoProposta): Promise<string>;
+  runAction(a: AcaoProposta, opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<string>;
   hide(): void;
 }
 
@@ -51,16 +56,25 @@ export class MesaCore {
   settings: SettingsStore;
   repo: MeetingRepo;
   providers: ProviderService;
+  playbooks: PlaybookStore;
+  workspaceMemory: WorkspaceMemoryStore;
   private runs = new Map<string, DebateRun>();
   private lastRun = new Map<string, RunSnapshot>();
   private ssh = new Map<string, SshSession>();
   private infoCache: { at: number; list: ProviderInfo[] } | null = null;
   private syncFlags = new Map<string, boolean>();
   private syncedItems = new Map<string, string[]>();
+  private lastCycleInfo = new Map<string, { text: string; mode: CycleMode; interrupted: ProviderId[]; completed: Turn[]; resumeUntil: number; checkpointId: string; branchId: string }>();
+  private dirtySessions = new Map<string, Set<ProviderId>>();
+  private sessionIds = new Map<string, Partial<Record<ProviderId, string>>>();
+  private activeExec = new Map<string, number>();
+  private execCounter = 1;
 
   constructor(public paths: PortablePaths, private env: { nodeExec: string; nodeIsElectron: boolean }, private hooks: CoreHooks) {
     this.auth = new AuthService(paths.configFile, paths.sessionsDir, paths.sessionRuntimeDir);
     this.settings = new SettingsStore(this.auth, paths.configFile);
+    this.playbooks = new PlaybookStore(paths.appStateDir);
+    this.workspaceMemory = new WorkspaceMemoryStore(paths.appStateDir);
     this.providers = new ProviderService({
       cliDir: paths.cliDir,
       sessionRuntimeDir: paths.sessionRuntimeDir,
@@ -246,10 +260,33 @@ export class MesaCore {
     return this.repo.get(m.id);
   }
   getMeeting(id: string): MeetingDetail {
+    const m = this.repo.get(id);
     const a = this.repo.actions(id);
+    const activeBranchId = this.repo.activeBranchId(id);
+    const stateVersion = this.repo.stateVersion(id);
+    const mem = m.workspaceRoot ? this.workspaceMemory.getOrDetect(m.workspaceRoot) : null;
+    const baseRun = this.lastRun.get(id) ?? idle(id);
+    const info = this.lastCycleInfo.get(id);
+    const canResume = Boolean(info && info.interrupted.length > 0 && Date.now() < info.resumeUntil && !baseRun.running);
     return {
-      meeting: this.repo.get(id), events: this.repo.events(id), context: this.repo.context(id).list(),
-      actions: a.list(), log: a.log(), run: this.lastRun.get(id) ?? idle(id)
+      meeting: m,
+      events: this.repo.eventsForBranch(id, activeBranchId),
+      context: this.repo.context(id).list(),
+      actions: a.list(),
+      log: a.log(),
+      run: {
+        ...baseRun,
+        branchId: activeBranchId,
+        stateVersion,
+        stoppedCanResume: canResume,
+        stoppedResumeUntil: canResume ? info?.resumeUntil : undefined,
+        interruptedProviders: canResume ? info?.interrupted : undefined
+      },
+      checkpoints: this.repo.checkpoints(id),
+      branches: m.branches ?? [],
+      activeBranchId,
+      stateVersion,
+      workspaceMemory: mem
     };
   }
   updateMeeting(id: string, patch: Partial<Meeting>): Meeting {
@@ -261,7 +298,7 @@ export class MesaCore {
       return m;
     }
     const m = this.repo.update(id, patch);
-    this.send('meeting:changed', { meetingId: id });
+    this.send('meeting:changed', { meetingId: id, stateVersion: this.repo.stateVersion(id), branchId: this.repo.activeBranchId(id) });
     return m;
   }
   deleteMeeting(id: string): Result {
@@ -278,28 +315,49 @@ export class MesaCore {
   }
 
   // ------------------------------------------------------------ execução
+  private emitChanged(id: string) {
+    this.send('meeting:changed', {
+      meetingId: id,
+      stateVersion: this.repo.stateVersion(id),
+      branchId: this.repo.activeBranchId(id)
+    });
+  }
+
+  private getManifest(id: string): string {
+    const m = this.repo.get(id);
+    if (!m.workspaceRoot) return '';
+    try {
+      const mem = this.workspaceMemory.getOrDetect(m.workspaceRoot);
+      return buildWorkspaceManifest(m.workspaceRoot, { maxLines: 40, memory: mem });
+    } catch {
+      return '';
+    }
+  }
+
   private resourcesDigest(id: string) {
     return async (): Promise<string> => {
       const m = this.repo.get(id);
       const parts: string[] = [];
       if (m.workspaceRoot) {
-        const files = listWorkspace(m.workspaceRoot, 120);
-        parts.push(`Workspace compartilhado (${basename(m.workspaceRoot)}), ${files.length} arquivo(s) listado(s):\n${files.join('\n')}`);
+        const manifest = this.getManifest(id);
+        if (manifest) parts.push(manifest);
       }
       const s = this.ssh.get(id);
       if (s?.status().connected) {
         const buf = redact(s.buffer().slice(-8000)).trim();
-        parts.push(`Terminal SSH conectado (${s.status().username}@${s.status().host}) — saída recente:\n${buf || '(sem saída ainda)'}`);
+        const st = s.status();
+        const cancelNote = st.cancelable === false ? ' [aviso: shell remoto nao cancelavel]' : '';
+        parts.push(`Terminal SSH conectado (${st.username}@${st.host})${cancelNote} - saida recente:\n${buf || '(sem saida ainda)'}`);
       }
       try {
         const page = await this.hooks.web.extractPage();
         if (page && page.url && !/^about:blank$/i.test(page.url) && !/^https?:\/\/(www\.)?duckduckgo\.com\/?$/i.test(page.url)) {
           const text = redact((page.text || '').trim().slice(0, 12000));
-          const sel = page.selection ? `\nSeleção atual: ${redact(page.selection.slice(0, 2000))}` : '';
-          parts.push(`Navegador Web integrado (página aberta agora):\nTítulo: ${page.title}\nURL: ${page.url}${sel}\nConteúdo extraído:\n${text || '(página sem texto visível)'}`);
+          const sel = page.selection ? `\nSelecao atual: ${redact(page.selection.slice(0, 2000))}` : '';
+          parts.push(`Navegador Web integrado (pagina aberta agora):\nTitulo: ${page.title}\nURL: ${page.url}${sel}\nConteudo extraido:\n${text || '(pagina sem texto visivel)'}`);
         }
       } catch {
-        /* navegador fechado ou página sem resposta */
+        /* navegador fechado ou pagina sem resposta */
       }
       return parts.join('\n\n');
     };
@@ -310,39 +368,101 @@ export class MesaCore {
     return {
       ssh: s?.status().connected ? (cmd) => s.exec(cmd) : undefined,
       sshHost: () => (s?.status().connected ? `${s.status().username}@${s.status().host}` : ''),
+      sshCancelable: () => Boolean(s?.status().cancelable),
       web: (a) => this.hooks.web.runAction(a)
     };
   }
 
-  startCycle(id: string, text: string, mode?: CycleMode): Result {
+  private dirtySet(id: string): Set<ProviderId> {
+    let s = this.dirtySessions.get(id);
+    if (!s) {
+      s = new Set<ProviderId>();
+      this.dirtySessions.set(id, s);
+    }
+    return s;
+  }
+
+  private sessionMap(id: string): Partial<Record<ProviderId, string>> {
+    let s = this.sessionIds.get(id);
+    if (!s) {
+      s = {};
+      this.sessionIds.set(id, s);
+    }
+    return s;
+  }
+
+  startCycle(id: string, text: string, mode?: CycleMode, opts?: { priorCompletedTurns?: Turn[]; forceFullContext?: boolean }): Result {
     try {
       if (!text.trim()) throw new Error('Escreva uma mensagem antes de enviar.');
-      if (this.runs.get(id)?.isRunning()) throw new Error('Já existe um ciclo em execução nesta reunião.');
+      if (this.runs.get(id)?.isRunning()) throw new Error('Ja existe um ciclo em execucao nesta reuniao.');
       const m = this.repo.get(id);
+      const branchId = this.repo.activeBranchId(id);
+      const executionId = this.execCounter++;
+      this.activeExec.set(id, executionId);
       const ctxStore = this.repo.context(id);
+      const ctxHash = contextHash(ctxStore);
       const est = estimateContext(ctxStore, m.limits.contextCharBudget);
       const actions = this.repo.actions(id);
       actions.setExecutors(this.executors(id));
+      const gitSnap = m.workspaceRoot && isGitRepo(m.workspaceRoot) ? createGitSnapshot(m.workspaceRoot) : undefined;
+      const existingCps = this.repo.checkpoints(id).filter((c) => c.branchId === branchId);
+      const parentCpId = existingCps.length ? existingCps[existingCps.length - 1].id : null;
+      const cp = this.repo.createCheckpoint(id, {
+        id: randomUUID(),
+        parentId: parentCpId,
+        branchId,
+        cycle: m.cycleCount + 1,
+        eventId: '',
+        userMsg: text,
+        contextHash: ctxHash,
+        providerSessionIds: {},
+        actionIds: [],
+        status: 'running',
+        gitSnapshot: gitSnap
+      });
+      const dirty = this.dirtySet(id);
+      const sess = this.sessionMap(id);
+      const runMode: CycleMode = mode ?? 'rapido';
       const run = new DebateRun({
         meeting: () => this.repo.get(id),
         setMeeting: (patch) => {
           this.repo.update(id, patch);
           this.infoCache = null;
-          this.send('meeting:changed', { meetingId: id });
+          this.emitChanged(id);
         },
         invoke: (p, req) => {
           const pr = this.settings.prefs(p);
           return this.providers.invoke(p, { ...req, model: req.model || pr.model, effort: req.effort || (pr.effort as typeof req.effort) });
         },
         capabilities: (p) => this.providers.adapter(p).capabilities,
-        contextFor: (_p, o) => buildContext(ctxStore, o),
+        contextFor: (p, o) => buildContext(ctxStore, {
+          ...o,
+          forceFull: opts?.forceFullContext,
+          sessionResumedClean: opts?.forceFullContext ? false : (!dirty.has(p) && Boolean(sess[p]))
+        }),
         appendEvent: (e: MeetingEvent) => {
-          this.repo.appendEvent(id, e);
-          this.send('meeting:event', { meetingId: id, event: e });
+          const stamped: MeetingEvent = { ...e, branchId, checkpointId: cp.id };
+          const guardRes = this.repo.appendEventGuarded(id, stamped, {
+            branchId,
+            isExecutionValid: () => this.activeExec.get(id) === executionId
+          });
+          if (!guardRes.accepted) return;
+          if (stamped.type === 'chair' && stamped.kind === 'pauta' && !cp.eventId) {
+            cp.eventId = stamped.id;
+            this.repo.updateCheckpoint(id, cp.id, { eventId: stamped.id });
+          }
+          this.send('meeting:event', {
+            meetingId: id,
+            event: stamped,
+            stateVersion: guardRes.stateVersion,
+            branchId,
+            executionId
+          });
         },
         emitRun: (s) => {
-          this.lastRun.set(id, s);
-          this.send('meeting:run', s);
+          const enriched: RunSnapshot = { ...s, branchId, stateVersion: this.repo.stateVersion(id), executionId: s.executionId ?? executionId };
+          this.lastRun.set(id, enriched);
+          this.send('meeting:run', enriched);
         },
         terminal: (c) => {
           const chunk: TerminalChunk = { ...c, meetingId: id, at: Date.now() };
@@ -350,34 +470,91 @@ export class MesaCore {
         },
         proposeActions: (cycle, by, list) => {
           actions.setExecutors(this.executors(id));
-          for (const a of list) actions.propose(cycle, by, a);
+          const createdIds: string[] = [];
+          for (const a of list) {
+            const rec = actions.propose(cycle, by, a);
+            rec.checkpointId = cp.id;
+            rec.branchId = branchId;
+            rec.gitSnapshot = gitSnap;
+            createdIds.push(rec.id);
+          }
+          if (createdIds.length) {
+            const curCp = this.repo.checkpoints(id).find((x) => x.id === cp.id);
+            this.repo.updateCheckpoint(id, cp.id, { actionIds: [...new Set([...(curCp?.actionIds ?? []), ...createdIds])] });
+          }
           this.infoCache = null;
-          this.send('meeting:changed', { meetingId: id });
+          this.emitChanged(id);
         },
         resourcesDigest: this.resourcesDigest(id),
         actionsDigest: () => actions.digest(),
         historyDigest: () => {
-          const evs = this.repo.events(id).slice(-20);
-          return evs
-            .flatMap((e) => {
-              if (e.type === 'chair') return [`Usuário (ciclo ${e.cycle}): ${e.text.slice(0, 600)}`];
-              if (e.type === 'report') {
-                const v = e.narrative?.text || e.report.consensos[0]?.texto || e.report.consensosParciais[0]?.texto || '';
-                return v ? [`Veredito do ciclo ${e.cycle}: ${v.slice(0, 700)}`] : [];
-              }
-              if (e.type === 'turn' && e.status === 'ok') {
-                const body = e.kind === 'chat' ? e.raw : e.structured && 'posicao_final' in e.structured ? e.structured.posicao_final : e.structured && 'proposta' in e.structured ? e.structured.proposta : '';
-                return body ? [`${PROVIDER_LABEL[e.provider]} (ciclo ${e.cycle}): ${body.slice(0, 450)}`] : [];
-              }
-              return [];
-            })
-            .join('\n');
+          const evs = this.repo.eventsForBranch(id, branchId);
+          const execState = buildExecutiveState({ events: evs, branchId, checkpointId: cp.id, contextHash: ctxHash });
+          return formatExecutiveState(execState);
         },
+        executiveState: () => {
+          const evs = this.repo.eventsForBranch(id, branchId);
+          const execState = buildExecutiveState({ events: evs, branchId, checkpointId: cp.id, contextHash: ctxHash });
+          return formatExecutiveState(execState);
+        },
+        workspaceManifest: () => this.getManifest(id),
+        branchId,
+        checkpointId: cp.id,
+        contextHash: ctxHash,
+        executionId,
+        onStream: (ev) => {
+          if (this.activeExec.get(id) !== executionId) return;
+          this.send('meeting:stream', { ...ev, meetingId: id, stateVersion: this.repo.stateVersion(id) });
+        },
+        isSessionClean: (p) => !dirty.has(p) && Boolean(sess[p]),
+        markSessionDirty: (p) => {
+          dirty.add(p);
+          const cur = this.repo.checkpoints(id).find((x) => x.id === cp.id);
+          const ps = { ...(cur?.providerSessionIds ?? {}) };
+          if (ps[p]) ps[p] = { ...ps[p]!, dirty: true };
+          this.repo.updateCheckpoint(id, cp.id, { providerSessionIds: ps });
+        },
+        recordSessionId: (p, sid) => {
+          sess[p] = sid;
+          dirty.delete(p);
+          const cur = this.repo.checkpoints(id).find((x) => x.id === cp.id);
+          const ps = { ...(cur?.providerSessionIds ?? {}) };
+          ps[p] = { sessionId: sid, dirty: false };
+          this.repo.updateCheckpoint(id, cp.id, { providerSessionIds: ps });
+        },
+        getSessionId: (p) => sess[p],
+        getStateVersion: () => this.repo.stateVersion(id),
+        onBudgetPaused: (info) => {
+          const cur = this.lastRun.get(id) ?? idle(id);
+          this.send('meeting:run', { ...cur, budgetPaused: info, stateVersion: this.repo.stateVersion(id), branchId });
+        },
+        onResumeOffer: (interrupted) => {
+          const resumeUntil = Date.now() + 10_000;
+          this.lastCycleInfo.set(id, {
+            text,
+            mode: runMode,
+            interrupted,
+            completed: run.getCompletedTurns(),
+            resumeUntil,
+            checkpointId: cp.id,
+            branchId
+          });
+          const cur = this.lastRun.get(id) ?? idle(id);
+          this.send('meeting:run', {
+            ...cur,
+            stoppedCanResume: interrupted.length > 0,
+            stoppedResumeUntil: resumeUntil,
+            interruptedProviders: interrupted,
+            stateVersion: this.repo.stateVersion(id),
+            branchId
+          });
+        },
+        priorCompletedTurns: opts?.priorCompletedTurns,
         autoVerdict: true,
         notify: (title, body) => this.send('notify', { title, body })
       });
       this.runs.set(id, run);
-      if (est.overBudget) this.send('notify', { title: 'Contexto acima do orçamento', body: `O contexto incluído (${est.total} caracteres) excede o orçamento (${m.limits.contextCharBudget}); alguns arquivos serão truncados — veja o manifesto de envio.` });
+      if (est.overBudget) this.send('notify', { title: 'Contexto acima do orcamento', body: `O contexto incluido (${est.total} caracteres) excede o orcamento (${m.limits.contextCharBudget}); alguns arquivos serao truncados.` });
       const names = ctxStore.list().filter((i) => i.included && i.supported).map((i) => i.name);
       const urlMatch = text.match(/https?:\/\/[^\s<>"')]+/i);
       const autoNav = async () => {
@@ -386,26 +563,33 @@ export class MesaCore {
           try {
             await this.hooks.web.runAction({
               tipo: 'acao_web', caminho: '', destino: '', conteudo: '', comando: '',
-              url: rawUrl, acao_web: 'navegar', seletor: '', valor: '', justificativa: 'URL citada na mensagem do usuário'
+              url: rawUrl, acao_web: 'navegar', seletor: '', valor: '', justificativa: 'URL citada na mensagem do usuario'
             });
           } catch {
             /* segue o ciclo mesmo se a URL falhar */
           }
         }
-        return run.run(text, { attachmentNames: names, mode });
+        return run.run(text, { attachmentNames: names, mode: runMode });
       };
       void autoNav()
-        .catch((e) => this.send('notify', { title: 'Erro no ciclo', body: (e as Error).message }))
+        .then((rep) => {
+          const nextStatus = rep.outcome === 'Encerramento manual' ? 'stopped' : rep.outcome === 'Falha de um ou mais participantes' ? 'error' : 'done';
+          this.repo.updateCheckpoint(id, cp.id, { status: nextStatus });
+        })
+        .catch((e) => {
+          this.repo.updateCheckpoint(id, cp.id, { status: 'error' });
+          this.send('notify', { title: 'Erro no ciclo', body: (e as Error).message });
+        })
         .finally(() => {
           try {
-            if (this.auth.isUnlocked()) this.auth.persistVault(); // sessões podem ter sido renovadas pelas CLIs
+            if (this.auth.isUnlocked()) this.auth.persistVault();
           } catch {
             /* ignora */
           }
           this.infoCache = null;
-          this.send('meeting:changed', { meetingId: id });
+          this.emitChanged(id);
         });
-      this.send('meeting:changed', { meetingId: id });
+      this.emitChanged(id);
       return ok();
     } catch (e) {
       return fail(e);
@@ -415,34 +599,177 @@ export class MesaCore {
     try {
       if (!text.trim()) throw new Error('Escreva uma mensagem antes de reenviar.');
       if (this.runs.get(id)?.isRunning()) throw new Error('Pare o ciclo em andamento antes de editar uma mensagem.');
-      const { prevMode } = this.repo.rewindToEvent(id, eventId);
-      this.send('meeting:changed', { meetingId: id });
-      return this.startCycle(id, text, mode ?? prevMode);
+      this.repo.forkBranch(id, eventId, text);
+      // Nunca reutiliza sessao nativa de ramo abandonado
+      this.sessionIds.delete(id);
+      this.dirtySessions.delete(id);
+      this.emitChanged(id);
+      return this.startCycle(id, text, mode ?? 'rapido');
     } catch (e) {
       return fail(e);
     }
   }
   pause(id: string): Result {
     const r = this.runs.get(id);
-    if (!r?.isRunning()) return { ok: false, error: 'Nenhum ciclo em execução.' };
+    if (!r?.isRunning()) return { ok: false, error: 'Nenhum ciclo em execucao.' };
     r.pause();
     this.repo.update(id, { state: 'Pausada' });
-    this.send('meeting:changed', { meetingId: id });
+    this.emitChanged(id);
     return ok();
   }
   resume(id: string): Result {
     const r = this.runs.get(id);
-    if (!r?.isPaused()) return { ok: false, error: 'A reunião não está pausada.' };
+    if (!r?.isPaused()) return { ok: false, error: 'A reuniao nao esta pausada.' };
     this.repo.update(id, { state: 'Em andamento' });
     r.resume();
-    this.send('meeting:changed', { meetingId: id });
+    this.emitChanged(id);
     return ok();
   }
   stop(id: string): Result {
     const r = this.runs.get(id);
-    if (!r?.isRunning()) return { ok: false, error: 'Nenhum ciclo em execução.' };
+    if (!r?.isRunning()) return { ok: false, error: 'Nenhum ciclo em execucao.' };
+    // Invalida executionId no main ANTES do abort/kill
+    this.activeExec.set(id, this.execCounter++);
     r.stop();
+    this.emitChanged(id);
     return ok();
+  }
+  resumeInterrupted(id: string): Result {
+    const info = this.lastCycleInfo.get(id);
+    if (!info || !info.interrupted.length || Date.now() >= info.resumeUntil) {
+      return { ok: false, error: 'Janela de retomada expirada ou nenhum turno interrompido.' };
+    }
+    this.lastCycleInfo.delete(id);
+    return this.startCycle(id, info.text, info.mode, { priorCompletedTurns: info.completed });
+  }
+  continueOverBudget(id: string): Result {
+    const r = this.runs.get(id);
+    if (!r?.isRunning()) return { ok: false, error: 'Nenhum ciclo aguardando orcamento.' };
+    r.continueOverBudget();
+    this.emitChanged(id);
+    return ok();
+  }
+  expandContextTurn(id: string, turnId: string): Result {
+    try {
+      const evs = this.repo.eventsForBranch(id);
+      const t = evs.find((e): e is Turn => e.type === 'turn' && e.id === turnId);
+      if (!t) throw new Error('Turno nao encontrado.');
+      const chair = [...evs].reverse().find((e) => e.type === 'chair' && e.kind === 'pauta' && e.cycle === t.cycle);
+      if (!chair || chair.type !== 'chair') throw new Error('Pergunta original nao encontrada.');
+      return this.startCycle(id, chair.text, 'rapido', { forceFullContext: true });
+    } catch (e) {
+      return fail(e);
+    }
+  }
+  escalateToMesa(id: string, eventId: string): Result {
+    try {
+      const evs = this.repo.eventsForBranch(id);
+      const ev = evs.find((e) => e.id === eventId);
+      if (!ev) throw new Error('Evento nao encontrado.');
+      let prompt = '';
+      if (ev.type === 'chair') prompt = ev.text;
+      else if (ev.type === 'turn') {
+        const chair = [...evs].reverse().find((e) => e.type === 'chair' && e.kind === 'pauta' && e.cycle === ev.cycle);
+        if (chair && chair.type === 'chair') prompt = chair.text;
+      }
+      if (!prompt) throw new Error('Pergunta original nao encontrada para escalada.');
+      return this.startCycle(id, prompt, 'debate');
+    } catch (e) {
+      return fail(e);
+    }
+  }
+  setTurnContextIncluded(id: string, turnId: string, included: boolean): Result {
+    try {
+      const all = this.repo.events(id);
+      const idx = all.findIndex((e) => e.type === 'turn' && e.id === turnId);
+      if (idx < 0) throw new Error('Turno nao encontrado.');
+      const cur = all[idx] as Turn;
+      cur.excludedFromContext = !included;
+      const { writeJsonlAtomic } = require('../core/storage/atomic') as typeof import('../core/storage/atomic');
+      writeJsonlAtomic(join(this.repo.meetingDir(id), 'events.jsonl'), all);
+      this.emitChanged(id);
+      return ok();
+    } catch (e) {
+      return fail(e);
+    }
+  }
+  switchBranch(id: string, branchId: string): Result<MeetingDetail> {
+    try {
+      if (this.runs.get(id)?.isRunning()) throw new Error('Pare o ciclo antes de trocar de ramo.');
+      this.repo.switchBranch(id, branchId);
+      this.sessionIds.delete(id);
+      this.dirtySessions.delete(id);
+      this.emitChanged(id);
+      return { ok: true, data: this.getMeeting(id) };
+    } catch (e) {
+      return fail(e);
+    }
+  }
+  async rewindCheckpoint(id: string, checkpointId: string, opts?: { revertFiles?: boolean; selectedPaths?: string[] }): Promise<Result<{ detail: MeetingDetail; rollback?: RollbackResult }>> {
+    try {
+      if (this.runs.get(id)?.isRunning()) throw new Error('Pare o ciclo antes de voltar no tempo.');
+      const cps = this.repo.checkpoints(id);
+      const cp = cps.find((c) => c.id === checkpointId);
+      if (!cp) throw new Error('Checkpoint nao encontrado.');
+      let rollback: RollbackResult | undefined;
+      if (opts?.revertFiles) {
+        const actions = this.repo.actions(id);
+        const targetIds = cp.actionIds ?? [];
+        rollback = await actions.rollbackBatch(targetIds, { selectedPaths: opts.selectedPaths, gitSnapshot: cp.gitSnapshot });
+        if (!rollback.ok && rollback.conflicts.length > 0) {
+          return { ok: true, data: { detail: this.getMeeting(id), rollback } };
+        }
+      }
+      if (cp.eventId) this.repo.forkBranch(id, cp.eventId);
+      this.sessionIds.delete(id);
+      this.dirtySessions.delete(id);
+      this.emitChanged(id);
+      return { ok: true, data: { detail: this.getMeeting(id), rollback } };
+    } catch (e) {
+      return fail(e);
+    }
+  }
+  listPlaybooks(): Playbook[] {
+    return this.playbooks.list();
+  }
+  savePlaybook(p: Omit<Playbook, 'id'> & { id?: string }): Result<Playbook> {
+    try {
+      return { ok: true, data: this.playbooks.save(p) };
+    } catch (e) {
+      return fail(e);
+    }
+  }
+  deletePlaybook(id: string): Result {
+    try {
+      const removed = this.playbooks.delete(id);
+      return removed ? ok() : { ok: false, error: 'Playbook nao encontrado ou embutido.' };
+    } catch (e) {
+      return fail(e);
+    }
+  }
+  getWorkspaceMemory(meetingId: string): WorkspaceMemory | null {
+    const m = this.repo.get(meetingId);
+    if (!m.workspaceRoot) return null;
+    return this.workspaceMemory.getOrDetect(m.workspaceRoot);
+  }
+  saveWorkspaceMemory(meetingId: string, mem: Partial<WorkspaceMemory>): Result<WorkspaceMemory> {
+    try {
+      const m = this.repo.get(meetingId);
+      if (!m.workspaceRoot) throw new Error('Nenhum workspace vinculado a esta conversa.');
+      const saved = this.workspaceMemory.save(m.workspaceRoot, mem);
+      this.emitChanged(meetingId);
+      return { ok: true, data: saved };
+    } catch (e) {
+      return fail(e);
+    }
+  }
+  async triggerDictation(): Promise<Result<{ engine: 'windows-voice-typing' }>> {
+    try {
+      await triggerWindowsVoiceTyping();
+      return { ok: true, data: { engine: 'windows-voice-typing' } };
+    } catch (e) {
+      return fail(e);
+    }
   }
   sendDirective(id: string, text: string): Result {
     const r = this.runs.get(id);

@@ -1,9 +1,43 @@
 // Autocontido (sem imports relativos) para ser executável também por scripts/prepare-portable-clis.mjs.
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, join } from 'node:path';
 
 export type CliId = 'claude' | 'codex' | 'gemini';
+
+export const PINNED_CLI_VERSIONS: Record<CliId, string> = {
+  claude: process.env.MESA_CLAUDE_VERSION || 'latest-pinned',
+  codex: process.env.MESA_CODEX_VERSION || 'latest-pinned',
+  gemini: process.env.MESA_GEMINI_VERSION || 'local-agy'
+};
+
+interface VersionRecord {
+  version: string;
+  pinned: string;
+  source: string;
+  updatedAt: string;
+}
+
+function recordVersion(destDir: string, id: CliId, info: { version: string; source: string }): void {
+  const file = join(destDir, 'versions.json');
+  let data: Record<string, VersionRecord> = {};
+  try {
+    if (existsSync(file)) {
+      const parsed = JSON.parse(readFileSync(file, 'utf8'));
+      if (parsed && typeof parsed === 'object') data = parsed;
+    }
+  } catch {
+    /* ignora arquivo invalido */
+  }
+  data[id] = {
+    version: info.version,
+    pinned: PINNED_CLI_VERSIONS[id],
+    source: info.source,
+    updatedAt: new Date().toISOString()
+  };
+  mkdirSync(destDir, { recursive: true });
+  writeFileSync(file, JSON.stringify(data, null, 2));
+}
 
 interface PackageRef { pkg: string; pick: 'latest' | 'win32-x64-suffix' }
 const SOURCES: Record<CliId, PackageRef> = {
@@ -56,6 +90,7 @@ export async function prepareCli(id: CliId, destDir: string, opts: { fromPath?: 
       if (!src || !existsSync(src)) throw new Error('Antigravity CLI (agy.exe) não encontrada: instale-a no PC de preparo (comando agy) e rode de novo.');
       mkdirSync(target, { recursive: true });
       copyFileSync(src, join(target, 'agy.exe'));
+      recordVersion(destDir, id, { version: PINNED_CLI_VERSIONS.gemini, source: src });
       return `gemini (agy) copiada de ${src} para ${target}`;
     }
     try {
@@ -78,6 +113,7 @@ export async function prepareCli(id: CliId, destDir: string, opts: { fromPath?: 
         const p = join(dirname(exe), f);
         if (statSync(p).isFile()) copyFileSync(p, join(target, basename(p)));
       }
+      recordVersion(destDir, id, { version, source: `npm:${SOURCES[id].pkg}@${version}` });
       return `${id} ${version} instalada em ${target}`;
     } catch (e) {
       if (!opts.fromPath) throw e;
@@ -88,6 +124,7 @@ export async function prepareCli(id: CliId, destDir: string, opts: { fromPath?: 
       for (const f of readdirSync(dirname(src))) {
         if (f.toLowerCase().endsWith('.exe')) copyFileSync(join(dirname(src), f), join(target, f));
       }
+      recordVersion(destDir, id, { version: PINNED_CLI_VERSIONS[id], source: src });
       return `${id} copiada de ${src} para ${target}`;
     }
   } finally {

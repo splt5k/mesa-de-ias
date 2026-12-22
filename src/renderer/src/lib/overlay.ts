@@ -37,3 +37,5 @@ export function useOverlayCount(): number {
     () => stack.length
   );
 }
+
+export function hasOpenOverlay(): boolean { return stack.length > 0; }

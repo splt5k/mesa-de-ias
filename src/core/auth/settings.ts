@@ -15,9 +15,9 @@ export function defaultSettings(ownerName = ''): AppSettings {
     providers: {
       claude: prefs(['sonnet', 'opus', 'haiku'], 'isolada'),
       codex: prefs(['gpt-5.3-codex', 'gpt-5.2-codex', 'o4-mini'], 'isolada'),
-      gemini: prefs(['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen'], 'sistema')
+      gemini: prefs(['gemini-4-neon', 'gemini-4-carbon', 'gemini-helium', 'gemini-4-hydrogen'], 'sistema')
     },
-    panels: { left: true, right: true, bottom: false },
+    panels: { left: true, right: false, bottom: false },
     window: { width: 1360, height: 860 }
   };
 }

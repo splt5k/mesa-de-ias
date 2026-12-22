@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { runProcess, liveChildCount } from '../src/core/providers/runner';
+import { runWithAbort } from '../src/core/resources/webActions';
 import { resolveCli, targetFromCmdShim } from '../src/core/providers/resolve';
-import { claudeAdapter, codexAdapter, geminiAdapter, geminiModelArgs } from '../src/core/providers/adapters';
+import { claudeAdapter, codexAdapter, geminiAdapter, geminiModelArgs, parseAgyModels, readClaudeCatalogModels, readCodexCachedModels } from '../src/core/providers/adapters';
 import { ProviderService } from '../src/core/providers/service';
 
 const dirs: string[] = [];
@@ -45,6 +46,109 @@ describe('execução de processos', () => {
   it('erro de spawn não derruba', async () => {
     const r = await runProcess({ command: 'nao-existe-xyz', args: [] });
     expect(r.spawnError || r.exitCode !== 0).toBeTruthy();
+  });
+  it('descarta chunks tardios apos isValidExecution() === false ou abort', async () => {
+    let valid = true;
+    const seen: string[] = [];
+    const r = await runProcess({
+      command: process.execPath,
+      args: ['-e', "process.stdout.write('ANTES'); setTimeout(() => { process.stdout.write('DEPOIS'); process.stderr.write('ERR_TARDIO'); }, 150);"],
+      isValidExecution: () => valid,
+      onData: (s, t) => {
+        seen.push(s + ':' + t);
+        if (t.includes('ANTES')) valid = false;
+      }
+    });
+    expect(r.stdout).toContain('ANTES');
+    expect(r.stdout).not.toContain('DEPOIS');
+    expect(r.stderr).not.toContain('ERR_TARDIO');
+    expect(seen.some((c) => c.includes('DEPOIS'))).toBe(false);
+    expect(seen.some((c) => c.includes('ERR_TARDIO'))).toBe(false);
+
+    const seenBlocked: string[] = [];
+    const blocked = await runProcess({
+      command: process.execPath,
+      args: ['-e', "process.stdout.write('NUNCA'); process.stderr.write('ERR_NUNCA');"],
+      isValidExecution: () => false,
+      onData: (s, t) => seenBlocked.push(s + ':' + t)
+    });
+    expect(blocked.stdout).toBe('');
+    expect(blocked.stderr).toBe('');
+    expect(seenBlocked).toEqual([]);
+
+    const ac = new AbortController();
+    const seenAbort: string[] = [];
+    let aborted = false;
+    const rAbort = await runProcess({
+      command: process.execPath,
+      args: ['-e', "process.stdout.write('INICIO'); setInterval(() => process.stdout.write('TARDIO'), 20);"],
+      signal: ac.signal,
+      onData: (s, t) => {
+        if (aborted) seenAbort.push(s + ':' + t);
+        if (t.includes('INICIO') && !aborted) {
+          aborted = true;
+          ac.abort();
+        }
+      }
+    });
+    expect(rAbort.cancelled).toBe(true);
+    expect(seenAbort).toEqual([]);
+    expect(rAbort.stdout).not.toContain('TARDIO');
+    expect(liveChildCount()).toBe(0);
+  });
+  it('encerramento local no Windows (taskkill /T /F) termina em <= 2 s sem orfaos', async () => {
+    const d = tmp();
+    const grand = 'setInterval(()=>{},1000)';
+    writeFileSync(join(d, 'parent-fast.js'), `const {spawn}=require('child_process');const c=spawn(process.execPath,['-e',${JSON.stringify(grand)}],{stdio:'ignore'});console.log('GRAND='+c.pid);setInterval(()=>{},1000)`);
+    let out = '';
+    const ac = new AbortController();
+    const p = runProcess({ command: process.execPath, args: [join(d, 'parent-fast.js')], signal: ac.signal, onData: (_s, t) => { out += t; } });
+    await new Promise((r) => setTimeout(r, 500));
+    const match = out.match(/GRAND=(\d+)/);
+    expect(match).not.toBeNull();
+    const gpid = Number(match![1]);
+    expect(alive(gpid)).toBe(true);
+    const start = Date.now();
+    ac.abort();
+    const r = await p;
+    const elapsedMs = Date.now() - start;
+    expect(r.cancelled).toBe(true);
+    expect(elapsedMs).toBeLessThanOrEqual(2000);
+    expect(alive(gpid)).toBe(false);
+    expect(liveChildCount()).toBe(0);
+  });
+});
+
+describe('runWithAbort (acoes web)', () => {
+  it('cancela via AbortSignal e descarta resultado tardio', async () => {
+    const ac = new AbortController();
+    let lateResolved = false;
+    let settledValue: string | undefined;
+    const p = runWithAbort(
+      () => new Promise<string>((resolve) => setTimeout(() => { lateResolved = true; resolve('tardio'); }, 150)),
+      { signal: ac.signal, timeoutMs: 5000 }
+    ).then((v) => { settledValue = v; return v; });
+    setTimeout(() => ac.abort(), 20);
+    await expect(p).rejects.toThrow(/cancelada/i);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(lateResolved).toBe(true);
+    expect(settledValue).toBeUndefined();
+  });
+  it('rejeita imediatamente quando signal ja esta abortado e aplica timeout', async () => {
+    const ac = new AbortController();
+    ac.abort();
+    let called = false;
+    await expect(runWithAbort(async () => { called = true; return 'ok'; }, { signal: ac.signal })).rejects.toThrow(/cancelada/i);
+    expect(called).toBe(false);
+
+    let lateResolved = false;
+    const pTimeout = runWithAbort(
+      () => new Promise<string>((resolve) => setTimeout(() => { lateResolved = true; resolve('depois'); }, 150)),
+      { timeoutMs: 30 }
+    );
+    await expect(pTimeout).rejects.toThrow(/excedeu/i);
+    await new Promise((r) => setTimeout(r, 180));
+    expect(lateResolved).toBe(true);
   });
 });
 
@@ -93,8 +197,19 @@ describe('resolução de CLIs e adaptadores', () => {
     expect(geminiModelArgs('gemini-4-hydrogen', 'max')).toEqual(['--model', 'gemini-4-hydrogen-xhigh']);
     expect(geminiModelArgs('gemini-4-neon', '')).toEqual(['--model', 'gemini-4-neon-medium']);
     expect(geminiModelArgs('gemini-4-neon-low', 'high')).toEqual(['--model', 'gemini-4-neon-low']);
+    expect(geminiModelArgs('gemini-helium', 'xhigh')).toEqual(['--model', 'gemini-helium-xhigh']);
+    expect(parseAgyModels('Fetching available models...\ngemini-helium-high\tGemini Helium (High)\ngemini-helium-low\tGemini Helium (Low)\ngemini-pro-orchestrator\tOrchestrator\n')).toEqual(['gemini-helium', 'gemini-pro-orchestrator']);
+    expect(geminiModelArgs('gemini-pro-orchestrator', 'high')).toEqual(['--model', 'gemini-pro-orchestrator']);
     expect(geminiModelArgs('', 'high')).toEqual(['--effort', 'high']);
+    const clDir = tmp();
+    mkdirSync(join(clDir, 'cache', 'model-catalog'), { recursive: true });
+    writeFileSync(join(clDir, 'cache', 'model-catalog', 'cat.json'), JSON.stringify({ fetchedAt: 100, catalog: { config: { models: [{ id: 'claude-opus-5-6' }, { id: 'claude-fable-5-2' }] } } }));
+    expect(readClaudeCatalogModels(clDir)).toEqual(['sonnet', 'opus', 'haiku', 'fable', 'claude-opus-5-6', 'claude-fable-5-2']);
+    const cxDir = tmp();
+    writeFileSync(join(cxDir, 'models_cache.json'), JSON.stringify({ models: [{ slug: 'gpt-reserve', visibility: 'hide' }, { slug: 'gpt-6-luna', visibility: 'list' }, { slug: 'gpt-5.6-luna', visibility: 'list' }] }));
+    expect(readCodexCachedModels(cxDir)).toEqual(['gpt-6-luna', 'gpt-5.6-luna']);
     expect(claudeAdapter.buildInvocation({ ...ctx, sessionDir: '' }, { prompt: 'p', model: '', effort: '', images: [], timeoutMs: 1 }).env).toEqual({});
+    expect(geminiAdapter.buildInvocation({ ...ctx, sessionDir: '' }, { prompt: 'p', model: '', effort: '', images: [], timeoutMs: 1 }).env).toEqual({});
   });
   it('parsers de saída das CLIs', () => {
     const ctx = { sessionDir: '', sandboxDir: tmp(), cli: null };

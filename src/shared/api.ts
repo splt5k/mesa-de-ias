@@ -1,7 +1,7 @@
 import type {
   ActionRecord, AppSettings, AppState, ContextItem, CycleMode, Meeting, MeetingDetail, MeetingEvent, MeetingSummary,
-  NewMeetingInput, ProviderId, ProviderInfo, ProviderPrefs, RunSnapshot, ScanResult, SshStatus, TerminalChunk,
-  WebState, AcaoProposta, ChangeLogEntry
+  NewMeetingInput, Playbook, ProviderId, ProviderInfo, ProviderPrefs, RollbackResult, RunSnapshot, ScanResult,
+  SshStatus, StreamChunkEvent, TerminalChunk, WebState, WorkspaceMemory, AcaoProposta, ChangeLogEntry
 } from './types';
 
 export interface Result<T = void> { ok: boolean; error?: string; data?: T }
@@ -14,11 +14,13 @@ export interface WebBounds { x: number; y: number; width: number; height: number
 
 export type MesaEvents = {
   /** novo evento persistido da reunião (turn, stage, chair, report) */
-  'meeting:event': { meetingId: string; event: MeetingEvent };
+  'meeting:event': { meetingId: string; event: MeetingEvent; stateVersion?: number; branchId?: string; executionId?: number };
+  /** chunk progressivo de streaming (Modo Rápido/Duplo) */
+  'meeting:stream': StreamChunkEvent;
   /** estado de execução (participantes, etapa, pausa) */
   'meeting:run': RunSnapshot;
-  /** meeting mudou (estado, nome, contexto, ações) — recarregar detalhes */
-  'meeting:changed': { meetingId: string };
+  /** meeting mudou (estado, nome, contexto, ações) - recarregar detalhes */
+  'meeting:changed': { meetingId: string; stateVersion?: number; branchId?: string };
   'terminal:data': TerminalChunk;
   'ssh:status': { meetingId: string; status: SshStatus };
   'web:state': WebState;
@@ -67,6 +69,19 @@ export interface MesaApi {
   pause(id: string): Promise<Result>;
   resume(id: string): Promise<Result>;
   stop(id: string): Promise<Result>;
+  resumeInterrupted(id: string): Promise<Result>;
+  continueOverBudget(id: string): Promise<Result>;
+  expandContextTurn(id: string, turnId: string): Promise<Result>;
+  escalateToMesa(id: string, eventId: string): Promise<Result>;
+  setTurnContextIncluded(id: string, turnId: string, included: boolean): Promise<Result>;
+  switchBranch(id: string, branchId: string): Promise<Result<MeetingDetail>>;
+  rewindCheckpoint(id: string, checkpointId: string, opts?: { revertFiles?: boolean; selectedPaths?: string[] }): Promise<Result<{ detail: MeetingDetail; rollback?: RollbackResult }>>;
+  listPlaybooks(): Promise<Playbook[]>;
+  savePlaybook(p: Omit<Playbook, 'id'> & { id?: string }): Promise<Result<Playbook>>;
+  deletePlaybook(id: string): Promise<Result>;
+  getWorkspaceMemory(meetingId: string): Promise<WorkspaceMemory | null>;
+  saveWorkspaceMemory(meetingId: string, mem: Partial<WorkspaceMemory>): Promise<Result<WorkspaceMemory>>;
+  triggerDictation(): Promise<Result<{ engine: 'windows-voice-typing' }>>;
   sendDirective(id: string, text: string): Promise<Result>;
   generateNarrative(id: string, cycle: number, reporter: ProviderId): Promise<Result>;
 

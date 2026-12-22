@@ -107,7 +107,8 @@ const REQUIRED: Record<StageKind, string[]> = {
   debate: ['interacoes', 'trouxe_argumento_novo'],
   advogado: ['interacoes', 'trouxe_argumento_novo'],
   revisao: ['posicao_final', 'mudou_de_opiniao', 'justificativa'],
-  chat: []
+  chat: [],
+  duplo: []
 };
 
 export function validate(kind: StageKind, o: unknown): string[] {

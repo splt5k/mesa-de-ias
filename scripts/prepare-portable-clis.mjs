@@ -1,7 +1,7 @@
 // Baixa/atualiza as CLIs oficiais para runtime/clis/ (uso: npm run prepare:clis -- [claude] [codex] [gemini] [--dir <pasta>])
-import { prepareCli } from '../src/core/providers/prepare.ts';
+import { PINNED_CLI_VERSIONS, prepareCli } from '../src/core/providers/prepare.ts';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const argv = process.argv.slice(2);
@@ -18,6 +18,8 @@ const where = (n) => {
 let code = 0;
 for (const id of want) {
   try {
+    const pinned = PINNED_CLI_VERSIONS[id] ?? 'latest-pinned';
+    console.log(`[${id}] versao/pin: ${pinned}`);
     console.log(await prepareCli(id, dir, { fromPath: where(id === 'gemini' ? 'agy' : id)[0], log: (m) => console.log('  ' + m) }));
   } catch (e) {
     code = 1;

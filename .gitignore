@@ -4,6 +4,10 @@ dist/
 release/
 data/
 config.json
+.codegraph/
+.env*
+*.pem
+*.key
 runtime/clis/*
 !runtime/clis/.gitkeep
 *.log

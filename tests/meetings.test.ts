@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client, Server } from 'ssh2';
 import { generateKeyPairSync } from 'node:crypto';
-import { MeetingRepo } from '../src/core/meetings/repo';
-import { DEFAULT_LIMITS, PROVIDER_IDS, type Turn } from '../src/shared/types';
+import { MeetingRepo, SCHEMA_VERSION } from '../src/core/meetings/repo';
+import { DEFAULT_LIMITS, PROVIDER_IDS, type Checkpoint, type MeetingEvent, type Turn } from '../src/shared/types';
 import { SshSession } from '../src/core/resources/ssh';
 import { buildReport, reportToMarkdown } from '../src/core/debate/report';
 
@@ -56,6 +56,205 @@ describe('reuniões independentes e portabilidade', () => {
     repo.update(m.id, { state: 'Em andamento' });
     expect(repo.recoverInterrupted()).toEqual([m.id]);
     expect(repo.get(m.id).state).toBe('Encerrada com falha parcial');
+  });
+  it('migracao preguicosa de reuniao legada cria .bak, define schemaVersion 2, activeBranchId main e sintetiza checkpoints', () => {
+    const base = join(tmp(), 'm');
+    const id = 'legacy-1';
+    const dir = join(base, id);
+    mkdirSync(dir, { recursive: true });
+    const now = new Date().toISOString();
+    const legacyMeeting = {
+      id,
+      name: 'Legada',
+      subject: 'Tema antigo',
+      createdAt: now,
+      updatedAt: now,
+      state: 'Concluída',
+      pinned: false,
+      archived: false,
+      participants: PROVIDER_IDS.map((p, i) => ({ provider: p, enabled: true, model: '', effort: '', label: `Participante ${String.fromCharCode(65 + i)}` })),
+      limits: DEFAULT_LIMITS,
+      permission: 'somente_leitura',
+      reporter: '',
+      workspaceRoot: '',
+      cycleCount: 1,
+      draft: '',
+      closeReason: ''
+    };
+    const mFile = join(dir, 'meeting.json');
+    const evFile = join(dir, 'events.jsonl');
+    const originalMeetingRaw = JSON.stringify(legacyMeeting, null, 2);
+    writeFileSync(mFile, originalMeetingRaw, 'utf8');
+    const legacyEvents: MeetingEvent[] = [
+      { id: 'ev-1', type: 'chair', cycle: 1, kind: 'pauta', text: 'Primeira pergunta', at: now, attachments: [] },
+      { id: 'ev-2', type: 'chair', cycle: 2, kind: 'pauta', text: 'Segunda pergunta', at: now, attachments: [] }
+    ];
+    const originalEventsRaw = legacyEvents.map((e) => JSON.stringify(e)).join('\n') + '\n';
+    writeFileSync(evFile, originalEventsRaw, 'utf8');
+
+    const repo = new MeetingRepo(base, defaults);
+    const migrated = repo.get(id);
+    expect(migrated.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(migrated.activeBranchId).toBe('main');
+    expect(migrated.branches?.[0].id).toBe('main');
+    expect(existsSync(`${mFile}.bak`)).toBe(true);
+    expect(existsSync(`${evFile}.bak`)).toBe(true);
+    expect(readFileSync(`${mFile}.bak`, 'utf8')).toBe(originalMeetingRaw);
+    expect(readFileSync(`${evFile}.bak`, 'utf8')).toBe(originalEventsRaw);
+
+    const cps = repo.checkpoints(id);
+    expect(cps).toHaveLength(2);
+    expect(cps[0]).toMatchObject({ id: 'cp-ev-1', parentId: null, branchId: 'main', eventId: 'ev-1', userMsg: 'Primeira pergunta', status: 'done' });
+    expect(cps[1]).toMatchObject({ id: 'cp-ev-2', parentId: 'cp-ev-1', branchId: 'main', eventId: 'ev-2', userMsg: 'Segunda pergunta', status: 'done' });
+  });
+  it('forkBranch preserva ramo anterior arquivado e zera providerSessionIds; switchBranch alterna sem perda', () => {
+    const repo = new MeetingRepo(join(tmp(), 'm'), defaults);
+    const m = repo.create({ name: 'Ramos', subject: '' });
+    const now = new Date().toISOString();
+    repo.appendEvent(m.id, { id: 'c1', type: 'chair', cycle: 1, kind: 'pauta', text: 'Pauta 1', at: now, attachments: [] });
+    repo.appendEvent(m.id, { id: 'c2', type: 'chair', cycle: 2, kind: 'pauta', text: 'Pauta 2', at: now, attachments: [] });
+    repo.createCheckpoint(m.id, {
+      id: 'cp-c2',
+      parentId: null,
+      branchId: 'main',
+      cycle: 2,
+      eventId: 'c2',
+      userMsg: 'Pauta 2',
+      contextHash: 'abc',
+      providerSessionIds: { claude: { sessionId: 'sess-claude-old' }, codex: { sessionId: 'sess-codex-old' } },
+      actionIds: [],
+      status: 'done'
+    });
+
+    const fork = repo.forkBranch(m.id, 'c2', 'Pauta 2 revisada');
+    expect(fork.prevBranchId).toBe('main');
+    expect(fork.branchId).not.toBe('main');
+
+    const afterFork = repo.get(m.id);
+    expect(afterFork.activeBranchId).toBe(fork.branchId);
+    const mainBranch = afterFork.branches?.find((b) => b.id === 'main');
+    expect(mainBranch?.archived).toBe(true);
+
+    const newCp = repo.checkpoints(m.id).find((c) => c.branchId === fork.branchId);
+    expect(newCp).toBeDefined();
+    expect(newCp?.providerSessionIds).toEqual({});
+
+    repo.appendEvent(m.id, { id: 'c2b', type: 'chair', cycle: 2, kind: 'pauta', text: 'Pauta 2 ramo B', at: now, attachments: [] });
+    expect(repo.eventsForBranch(m.id, fork.branchId).map((e) => e.id)).toEqual(['c1', 'c2b']);
+    expect(repo.eventsForBranch(m.id, 'main').map((e) => e.id)).toEqual(['c1', 'c2']);
+
+    repo.switchBranch(m.id, 'main');
+    expect(repo.activeBranchId(m.id)).toBe('main');
+    expect(repo.eventsForBranch(m.id).map((e) => e.id)).toEqual(['c1', 'c2']);
+
+    repo.switchBranch(m.id, fork.branchId);
+    expect(repo.activeBranchId(m.id)).toBe(fork.branchId);
+    expect(repo.eventsForBranch(m.id).map((e) => e.id)).toEqual(['c1', 'c2b']);
+  });
+  it('appendEventGuarded rejeita branchId, expectedStateVersion ou isExecutionValid invalidos e incrementa monotonicamente quando aceito', () => {
+    const repo = new MeetingRepo(join(tmp(), 'm'), defaults);
+    const m = repo.create({ name: 'Guarded', subject: '' });
+    const now = new Date().toISOString();
+    const baseVer = repo.stateVersion(m.id);
+
+    const ev = (id: string): MeetingEvent => ({ id, type: 'chair', cycle: 1, kind: 'pauta', text: id, at: now, attachments: [] });
+
+    const rBadBranch = repo.appendEventGuarded(m.id, ev('e-bad-b'), { branchId: 'outro-ramo' });
+    expect(rBadBranch).toEqual({ accepted: false, stateVersion: baseVer });
+
+    const rBadVer = repo.appendEventGuarded(m.id, ev('e-bad-v'), { expectedStateVersion: baseVer + 99 });
+    expect(rBadVer).toEqual({ accepted: false, stateVersion: baseVer });
+
+    const rInvalidExec = repo.appendEventGuarded(m.id, ev('e-bad-exec'), { isExecutionValid: () => false });
+    expect(rInvalidExec).toEqual({ accepted: false, stateVersion: baseVer });
+
+    expect(repo.events(m.id)).toHaveLength(0);
+
+    const rOk1 = repo.appendEventGuarded(m.id, ev('e-ok-1'), { branchId: 'main', expectedStateVersion: baseVer, isExecutionValid: () => true });
+    expect(rOk1).toEqual({ accepted: true, stateVersion: baseVer + 1 });
+
+    const rOk2 = repo.appendEventGuarded(m.id, ev('e-ok-2'), { branchId: 'main', expectedStateVersion: baseVer + 1, isExecutionValid: () => true });
+    expect(rOk2).toEqual({ accepted: true, stateVersion: baseVer + 2 });
+
+    expect(repo.stateVersion(m.id)).toBe(baseVer + 2);
+    expect(repo.events(m.id).map((e) => e.id)).toEqual(['e-ok-1', 'e-ok-2']);
+  });
+  it('recoverInterrupted rebaixa checkpoints em running/stopping para interrupted e turnos parciais para interrompido preservando texto', () => {
+    const repo = new MeetingRepo(join(tmp(), 'm'), defaults);
+    const m = repo.create({ name: 'Parcial', subject: '' });
+    const now = new Date().toISOString();
+    repo.createCheckpoint(m.id, {
+      id: 'cp-run',
+      parentId: null,
+      branchId: 'main',
+      cycle: 1,
+      eventId: 'c1',
+      userMsg: 'msg1',
+      contextHash: '',
+      providerSessionIds: {},
+      actionIds: [],
+      status: 'running'
+    });
+    repo.createCheckpoint(m.id, {
+      id: 'cp-stop',
+      parentId: 'cp-run',
+      branchId: 'main',
+      cycle: 2,
+      eventId: 'c2',
+      userMsg: 'msg2',
+      contextHash: '',
+      providerSessionIds: {},
+      actionIds: [],
+      status: 'stopping'
+    });
+    repo.createCheckpoint(m.id, {
+      id: 'cp-done',
+      parentId: 'cp-stop',
+      branchId: 'main',
+      cycle: 3,
+      eventId: 'c3',
+      userMsg: 'msg3',
+      contextHash: '',
+      providerSessionIds: {},
+      actionIds: [],
+      status: 'done'
+    });
+    const partialTurn: Turn = {
+      id: 't-partial',
+      type: 'turn',
+      cycle: 1,
+      round: 0,
+      stage: 1,
+      kind: 'chat',
+      provider: 'claude',
+      model: 'sonnet',
+      label: 'Participante A',
+      role: 'Resposta',
+      status: 'ok',
+      error: '',
+      raw: 'Texto parcial preservado antes da queda',
+      structured: null,
+      parseWarning: '',
+      startedAt: now,
+      durationMs: 120,
+      sentFiles: [],
+      imageNotice: '',
+      partial: true
+    };
+    repo.appendEvent(m.id, partialTurn);
+
+    const fixed = repo.recoverInterrupted();
+    expect(fixed).toContain(m.id);
+
+    const cps: Checkpoint[] = repo.checkpoints(m.id);
+    expect(cps.find((c) => c.id === 'cp-run')?.status).toBe('interrupted');
+    expect(cps.find((c) => c.id === 'cp-stop')?.status).toBe('interrupted');
+    expect(cps.find((c) => c.id === 'cp-done')?.status).toBe('done');
+
+    const evs = repo.events(m.id);
+    const recoveredTurn = evs.find((e) => e.id === 't-partial') as Turn;
+    expect(recoveredTurn.status).toBe('interrompido');
+    expect(recoveredTurn.raw).toBe('Texto parcial preservado antes da queda');
   });
 });
 

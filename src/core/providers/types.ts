@@ -19,6 +19,12 @@ export interface ResolvedCli {
   source: 'runtime' | 'path';
 }
 
+export type NormalizedStreamEvent =
+  | { type: 'text_delta'; text: string }
+  | { type: 'usage'; usage: TurnUsage }
+  | { type: 'tool'; name: string; status: string }
+  | { type: 'done'; text?: string; usage?: TurnUsage; error?: string };
+
 export interface InvokeRequest {
   prompt: string;
   model: string;
@@ -30,6 +36,12 @@ export interface InvokeRequest {
   timeoutMs: number;
   signal?: AbortSignal;
   onData?: (stream: 'stdout' | 'stderr' | 'info', text: string) => void;
+  readOnlyWorkspace?: string;
+  executionId?: number;
+  isValidExecution?: () => boolean;
+  onStreamEvent?: (ev: NormalizedStreamEvent) => void;
+  sessionId?: string;
+  resumeSession?: boolean;
 }
 
 export interface InvokeResult {
@@ -41,6 +53,7 @@ export interface InvokeResult {
   exitCode?: number | null;
   stderr?: string;
   usage?: TurnUsage;
+  sessionId?: string;
 }
 
 export interface ProviderStatusResult {
@@ -49,6 +62,8 @@ export interface ProviderStatusResult {
   account: string;
   detail: string;
   quota?: ProviderQuota;
+  /** Modelos descobertos dinamicamente pela CLI (ex.: `agy models`). */
+  availableModels?: string[];
 }
 
 export interface ProviderAdapter {
@@ -61,7 +76,14 @@ export interface ProviderAdapter {
   exeNames: string[];
   runtimeSubdir: string;
   status(ctx: ProviderEnvCtx): Promise<ProviderStatusResult>;
-  buildInvocation(ctx: ProviderEnvCtx, req: InvokeRequest): { args: string[]; stdin: string; env: Record<string, string>; parse: (stdout: string, stderr: string) => { text: string; error?: string; usage?: TurnUsage } };
+  parseStreamLine?(line: string): NormalizedStreamEvent[];
+  buildInvocation(ctx: ProviderEnvCtx, req: InvokeRequest): {
+    args: string[];
+    stdin: string;
+    env: Record<string, string>;
+    parse: (stdout: string, stderr: string) => { text: string; error?: string; usage?: TurnUsage; sessionId?: string };
+    parseStreamLine?(line: string): NormalizedStreamEvent[];
+  };
   /** comando para abrir o fluxo oficial de login */
   loginArgs(): string[];
   logoutArgs(): string[] | null;

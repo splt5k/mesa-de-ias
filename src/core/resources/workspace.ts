@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isBlockedDirName, isBlockedRelPath, parseGitignore } from '../context/blocklist';
 
 const norm = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
 
@@ -38,7 +39,7 @@ export function resolveInside(root: string, p: string): string {
 export function listWorkspace(root: string, max = 300): string[] {
   if (!root || !existsSync(root)) return [];
   const out: string[] = [];
-  const SKIP = new Set(['.git', 'node_modules', 'dist', 'build', 'out', 'release', 'data', '.session-runtime', '.sandbox', '.next', 'bin', 'obj', '__pycache__', '.venv']);
+  const gitignore = parseGitignore(root);
   const walk = (dir: string, depth: number) => {
     if (out.length >= max || depth > 6) return;
     let ents: import('node:fs').Dirent[];
@@ -50,9 +51,14 @@ export function listWorkspace(root: string, max = 300): string[] {
     for (const e of ents) {
       if (out.length >= max) return;
       const full = join(dir, e.name);
+      const rel = relative(root, full).split(sep).join('/');
       if (e.isDirectory()) {
-        if (!SKIP.has(e.name)) walk(full, depth + 1);
-      } else out.push(relative(root, full).split(sep).join('/'));
+        if (!isBlockedDirName(e.name) && !isBlockedRelPath(rel, gitignore).blocked) {
+          walk(full, depth + 1);
+        }
+      } else if (!isBlockedRelPath(rel, gitignore).blocked) {
+        out.push(rel);
+      }
     }
   };
   walk(root, 0);

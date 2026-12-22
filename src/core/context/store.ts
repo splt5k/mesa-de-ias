@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { ContextItem, MeetingLimits, SentFile } from '../../shared/types';
 import { readJson, writeJsonAtomic } from '../storage/atomic';
 import { classify, IMAGE_MIME, looksBinary, UNSUPPORTED_NOTE } from './scanner';
@@ -150,17 +150,30 @@ export interface BuiltContext {
   notes: string[];
 }
 
+/** Hash SHA-256 deterministico dos itens incluidos no contexto. */
+export function contextHash(store: ContextStore): string {
+  const included = store
+    .list()
+    .filter((i) => i.included)
+    .map((i) => ({ id: i.id, name: i.name, bytes: i.bytes, snapshot: i.snapshot, included: i.included }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  return createHash('sha256').update(JSON.stringify(included)).digest('hex');
+}
+
 export interface BuildContextOpts {
   budgetChars: number;
   supportsImages: boolean;
   /** ids já entregues a este participante neste ciclo */
   delivered: Set<string>;
   first: boolean;
+  forceFull?: boolean;
+  sessionResumedClean?: boolean;
 }
 
 /**
  * Monta o contexto por participante. Rodada 1: tudo que foi incluído (com orçamento).
- * Rodadas seguintes: só referência dos itens já entregues + deltas (novos itens).
+ * Rodadas seguintes: delta de referencia so quando sessionResumedClean === true
+ * (ou indefinido e !forceFull, para compatibilidade). Caso contrario envia completo.
  */
 export function buildContext(store: ContextStore, opts: BuildContextOpts): BuiltContext {
   const items = store.list();
@@ -169,6 +182,7 @@ export function buildContext(store: ContextStore, opts: BuildContextOpts): Built
   const images: { path: string; mime: string }[] = [];
   const blocks: string[] = [];
   const refs: string[] = [];
+  const allowDelta = !opts.first && !opts.forceFull && (opts.sessionResumedClean === true || opts.sessionResumedClean === undefined);
   let used = 0;
   let imageNotice = '';
   for (const it of items) {
@@ -181,7 +195,7 @@ export function buildContext(store: ContextStore, opts: BuildContextOpts): Built
       continue;
     }
     const already = opts.delivered.has(it.id);
-    if (!opts.first && already) {
+    if (allowDelta && already) {
       refs.push(`- ${it.name} (${it.kind}${it.chars ? `, ${it.chars} caracteres` : ''})`);
       continue;
     }
@@ -220,7 +234,7 @@ export function buildContext(store: ContextStore, opts: BuildContextOpts): Built
     }
   }
   let out = blocks.join('\n\n');
-  if (!opts.first && refs.length) out = `Contexto já entregue anteriormente neste ciclo (referência):\n${refs.join('\n')}\n\n${out ? 'NOVOS anexos:\n' + out : ''}`.trim();
+  if (allowDelta && refs.length) out = `Contexto já entregue anteriormente neste ciclo (referência):\n${refs.join('\n')}\n\n${out ? 'NOVOS anexos:\n' + out : ''}`.trim();
   return { text: out, images, sentFiles: sent, imageNotice, notes };
 }
 

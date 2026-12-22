@@ -122,17 +122,20 @@ export class WebManager implements WebBridge {
     return { ...r, screenshotBase64: shot };
   }
 
-  async runAction(a: AcaoProposta): Promise<string> {
-    if (a.acao_web === 'navegar') {
-      const url = validateWebUrl(a.url);
-      if (!this.cur()) this.newTab();
-      await this.cur()!.view.webContents.loadURL(url);
-      return `Navegou para ${url}`;
-    }
-    const t = this.cur();
-    if (!t) throw new Error('Nenhuma página aberta no navegador interno.');
-    if (a.url) await t.view.webContents.loadURL(validateWebUrl(a.url));
-    return String(await t.view.webContents.executeJavaScript(buildWebScript(a)));
+  async runAction(a: AcaoProposta, opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<string> {
+    const { runWithAbort } = await import('../core/resources/webActions');
+    return runWithAbort(async () => {
+      if (a.acao_web === 'navegar') {
+        const url = validateWebUrl(a.url);
+        if (!this.cur()) this.newTab();
+        await this.cur()!.view.webContents.loadURL(url);
+        return `Navegou para ${url}`;
+      }
+      const t = this.cur();
+      if (!t) throw new Error('Nenhuma página aberta no navegador interno.');
+      if (a.url) await t.view.webContents.loadURL(validateWebUrl(a.url));
+      return String(await t.view.webContents.executeJavaScript(buildWebScript(a)));
+    }, { timeoutMs: opts?.timeoutMs ?? 30_000, signal: opts?.signal });
   }
 
   destroy() {
